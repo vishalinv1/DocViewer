@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -133,6 +134,9 @@ class _HomePageState extends State<HomePage> {
   MethodChannel('com.docviewer.docviewer/document');
 
   bool _opening = false;
+
+  // App version from pubspec.yaml.
+  late final Future<PackageInfo> _packageInfo = PackageInfo.fromPlatform();
 
   // Incoming document queue.
   final List<Map<String, dynamic>> _incomingDocuments = [];
@@ -408,6 +412,26 @@ class _HomePageState extends State<HomePage> {
           ),
           const SizedBox(width: 8),
         ],
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: FutureBuilder<PackageInfo>(
+            future: _packageInfo,
+            builder: (context, snapshot) {
+              final version = snapshot.data?.version;
+
+              return Text(
+                version == null ? '' : 'Version $version',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: colors.onSurfaceVariant,
+                ),
+              );
+            },
+          ),
+        ),
       ),
       body: SafeArea(
         child: ListView(

@@ -15,6 +15,7 @@ dependencies:
   shared_preferences: ^2.5.3
   share_plus: ^13.3.1
   printing: ^6.0.0
+  package_info_plus: ^10.2.2
 
 dev_dependencies:
   flutter_test:
