@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:printing/printing.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -272,7 +274,6 @@ class _HomePageState extends State<HomePage> {
           builder: (_) => PdfReaderPage(
             filePath: path,
             fileName: fileName,
-            isDarkMode: widget.isDarkMode,
             onThemeChanged: widget.onThemeChanged,
           ),
         ),
@@ -316,7 +317,6 @@ class _HomePageState extends State<HomePage> {
           builder: (_) => PdfReaderPage(
             filePath: path,
             fileName: pickedFile.name,
-            isDarkMode: widget.isDarkMode,
             onThemeChanged: widget.onThemeChanged,
           ),
         ),
@@ -621,15 +621,53 @@ class PdfReaderPage extends StatelessWidget {
   const PdfReaderPage({
     required this.filePath,
     required this.fileName,
-    required this.isDarkMode,
     required this.onThemeChanged,
     super.key,
   });
 
   final String filePath;
   final String fileName;
-  final bool isDarkMode;
   final ValueChanged<bool> onThemeChanged;
+
+  // Opens Android's share sheet with the current PDF.
+  Future<void> _sharePdf(BuildContext context) async {
+    try {
+      final bytes = await File(filePath).readAsBytes();
+      final name = fileName.toLowerCase().endsWith('.pdf')
+          ? fileName
+          : '$fileName.pdf';
+
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile.fromData(bytes, mimeType: 'application/pdf')],
+          fileNameOverrides: [name],
+        ),
+      );
+    } catch (error) {
+      debugPrint('DOCVIEWER: Share error: $error');
+      if (context.mounted) _showError(context, 'Unable to share this PDF.');
+    }
+  }
+
+  // Opens Android's print dialog.
+  Future<void> _printPdf(BuildContext context) async {
+    try {
+      await Printing.layoutPdf(
+        name: fileName,
+        dynamicLayout: false,
+        onLayout: (_) => File(filePath).readAsBytes(),
+      );
+    } catch (error) {
+      debugPrint('DOCVIEWER: Print error: $error');
+      if (context.mounted) _showError(context, 'Unable to print this PDF.');
+    }
+  }
+
+  void _showError(BuildContext context, String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -645,36 +683,61 @@ class PdfReaderPage extends StatelessWidget {
           ),
         ),
         actions: [
-          PopupMenuButton<void>(
+          PopupMenuButton<String>(
             tooltip: 'More options',
             icon: const Icon(Icons.more_vert_rounded),
-            itemBuilder: (context) => [
-              PopupMenuItem<void>(
-                enabled: false,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 6,
+            onSelected: (value) {
+              if (value == 'share') _sharePdf(context);
+              if (value == 'print') _printPdf(context);
+            },
+            itemBuilder: (menuContext) {
+              var darkMode = Theme.of(context).brightness == Brightness.dark;
+
+              return [
+                const PopupMenuItem<String>(
+                  value: 'share',
+                  child: Row(
+                    children: [
+                      Icon(Icons.share_rounded),
+                      SizedBox(width: 12),
+                      Text('Share'),
+                    ],
+                  ),
                 ),
-                child: StatefulBuilder(
-                  builder: (context, setMenuState) {
-                    return Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text('Dark mode'),
-                        const SizedBox(width: 18),
-                        Switch.adaptive(
-                          value: isDarkMode,
-                          onChanged: (value) {
-                            onThemeChanged(value);
-                            setMenuState(() {});
-                          },
-                        ),
-                      ],
-                    );
-                  },
+                const PopupMenuItem<String>(
+                  value: 'print',
+                  child: Row(
+                    children: [
+                      Icon(Icons.print_rounded),
+                      SizedBox(width: 12),
+                      Text('Print'),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+                const PopupMenuDivider(),
+                PopupMenuItem<String>(
+                  enabled: false,
+                  child: StatefulBuilder(
+                    builder: (_, setMenuState) {
+                      return Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text('Dark mode'),
+                          const SizedBox(width: 18),
+                          Switch.adaptive(
+                            value: darkMode,
+                            onChanged: (value) {
+                              onThemeChanged(value);
+                              setMenuState(() => darkMode = value);
+                            },
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ];
+            },
           ),
           IconButton(
             tooltip: 'Close document',
