@@ -1,10 +1,10 @@
-
 import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:pdfrx/pdfrx.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   debugPrint("DOCVIEWER_DART: MAIN STARTED");
@@ -24,7 +24,34 @@ class DocViewerApp extends StatefulWidget {
 }
 
 class _DocViewerAppState extends State<DocViewerApp> {
+  static const String _themePreferenceKey = 'is_dark_mode';
   bool _isDarkMode = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadThemePreference();
+  }
+
+  Future<void> _loadThemePreference() async {
+    final preferences = await SharedPreferences.getInstance();
+    final savedDarkMode = preferences.getBool(_themePreferenceKey) ?? false;
+
+    if (!mounted) return;
+
+    setState(() {
+      _isDarkMode = savedDarkMode;
+    });
+  }
+
+  Future<void> _setDarkMode(bool value) async {
+    setState(() {
+      _isDarkMode = value;
+    });
+
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setBool(_themePreferenceKey, value);
+  }
 
   ThemeData _buildTheme(Brightness brightness) {
     final isDark = brightness == Brightness.dark;
@@ -75,11 +102,7 @@ class _DocViewerAppState extends State<DocViewerApp> {
       themeMode: _isDarkMode ? ThemeMode.dark : ThemeMode.light,
       home: HomePage(
         isDarkMode: _isDarkMode,
-        onThemeChanged: () {
-          setState(() {
-            _isDarkMode = !_isDarkMode;
-          });
-        },
+        onThemeChanged: _setDarkMode,
       ),
     );
   }
@@ -97,7 +120,7 @@ class HomePage extends StatefulWidget {
   });
 
   final bool isDarkMode;
-  final VoidCallback onThemeChanged;
+  final ValueChanged<bool> onThemeChanged;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -348,16 +371,36 @@ class _HomePageState extends State<HomePage> {
           ],
         ),
         actions: [
-          IconButton(
-            tooltip: widget.isDarkMode
-                ? 'Switch to light mode'
-                : 'Switch to dark mode',
-            onPressed: widget.onThemeChanged,
-            icon: Icon(
-              widget.isDarkMode
-                  ? Icons.light_mode_rounded
-                  : Icons.dark_mode_rounded,
-            ),
+          PopupMenuButton<void>(
+            tooltip: 'More options',
+            icon: const Icon(Icons.more_vert_rounded),
+            itemBuilder: (context) => [
+              PopupMenuItem<void>(
+                enabled: false,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 6,
+                ),
+                child: StatefulBuilder(
+                  builder: (context, setMenuState) {
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('Dark mode'),
+                        const SizedBox(width: 18),
+                        Switch.adaptive(
+                          value: widget.isDarkMode,
+                          onChanged: (value) {
+                            widget.onThemeChanged(value);
+                            setMenuState(() {});
+                          },
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
           ),
           const SizedBox(width: 8),
         ],
