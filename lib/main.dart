@@ -272,6 +272,8 @@ class _HomePageState extends State<HomePage> {
           builder: (_) => PdfReaderPage(
             filePath: path,
             fileName: fileName,
+            isDarkMode: widget.isDarkMode,
+            onThemeChanged: widget.onThemeChanged,
           ),
         ),
       );
@@ -314,6 +316,8 @@ class _HomePageState extends State<HomePage> {
           builder: (_) => PdfReaderPage(
             filePath: path,
             fileName: pickedFile.name,
+            isDarkMode: widget.isDarkMode,
+            onThemeChanged: widget.onThemeChanged,
           ),
         ),
       );
@@ -617,11 +621,15 @@ class PdfReaderPage extends StatelessWidget {
   const PdfReaderPage({
     required this.filePath,
     required this.fileName,
+    required this.isDarkMode,
+    required this.onThemeChanged,
     super.key,
   });
 
   final String filePath;
   final String fileName;
+  final bool isDarkMode;
+  final ValueChanged<bool> onThemeChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -637,6 +645,37 @@ class PdfReaderPage extends StatelessWidget {
           ),
         ),
         actions: [
+          PopupMenuButton<void>(
+            tooltip: 'More options',
+            icon: const Icon(Icons.more_vert_rounded),
+            itemBuilder: (context) => [
+              PopupMenuItem<void>(
+                enabled: false,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 6,
+                ),
+                child: StatefulBuilder(
+                  builder: (context, setMenuState) {
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('Dark mode'),
+                        const SizedBox(width: 18),
+                        Switch.adaptive(
+                          value: isDarkMode,
+                          onChanged: (value) {
+                            onThemeChanged(value);
+                            setMenuState(() {});
+                          },
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
           IconButton(
             tooltip: 'Close document',
             onPressed: () => Navigator.of(context).pop(),
