@@ -1,7 +1,7 @@
 name: docviewer
 description: A simple and modern PDF viewer for Android.
 publish_to: "none"
-version: 1.3.0+3
+version: 0.3.0+3
 
 environment:
   sdk: ">=3.14.0 <4.0.0"
