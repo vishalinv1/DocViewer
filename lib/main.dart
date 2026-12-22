@@ -1,59 +1,270 @@
 
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 void main() {
+  debugPrint("DOCVIEWER_DART: MAIN STARTED");
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const DocViewerApp());
 }
 
-class DocViewerApp extends StatelessWidget {
+// --------------------------------------------------
+// 1. MAIN APP
+// --------------------------------------------------
+
+class DocViewerApp extends StatefulWidget {
   const DocViewerApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  State<DocViewerApp> createState() => _DocViewerAppState();
+}
+
+class _DocViewerAppState extends State<DocViewerApp> {
+  bool _isDarkMode = false;
+
+  ThemeData _buildTheme(Brightness brightness) {
+    final isDark = brightness == Brightness.dark;
     const seed = Color(0xFF3157D5);
 
-    return MaterialApp(
-      title: 'DocViewer',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: seed,
-          brightness: Brightness.light,
-        ),
-        scaffoldBackgroundColor: const Color(0xFFF7F8FC),
-        appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFFF7F8FC),
-          surfaceTintColor: Colors.transparent,
-          centerTitle: false,
-        ),
-        cardTheme: CardThemeData(
-          elevation: 0,
-          color: Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(22),
-            side: const BorderSide(color: Color(0xFFE9ECF3)),
+    return ThemeData(
+      useMaterial3: true,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: seed,
+        brightness: brightness,
+      ),
+      scaffoldBackgroundColor: isDark
+          ? const Color(0xFF101522)
+          : const Color(0xFFF7F8FC),
+      appBarTheme: AppBarTheme(
+        backgroundColor: isDark
+            ? const Color(0xFF101522)
+            : const Color(0xFFF7F8FC),
+        foregroundColor:
+        isDark ? Colors.white : const Color(0xFF17213B),
+        surfaceTintColor: Colors.transparent,
+        centerTitle: false,
+      ),
+      cardTheme: CardThemeData(
+        elevation: 0,
+        color: isDark
+            ? const Color(0xFF1B2435)
+            : Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: BorderSide(
+            color: isDark
+                ? const Color(0xFF303B50)
+                : const Color(0xFF072F89),
           ),
         ),
       ),
-      home: const HomePage(),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'DocViewer',
+      debugShowCheckedModeBanner: false,
+      theme: _buildTheme(Brightness.light),
+      darkTheme: _buildTheme(Brightness.dark),
+      themeMode: _isDarkMode ? ThemeMode.dark : ThemeMode.light,
+      home: HomePage(
+        isDarkMode: _isDarkMode,
+        onThemeChanged: () {
+          setState(() {
+            _isDarkMode = !_isDarkMode;
+          });
+        },
+      ),
     );
   }
 }
 
+// --------------------------------------------------
+// 2. HOME PAGE
+// --------------------------------------------------
+
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  const HomePage({
+    super.key,
+    required this.isDarkMode,
+    required this.onThemeChanged,
+  });
+
+  final bool isDarkMode;
+  final VoidCallback onThemeChanged;
 
   @override
   State<HomePage> createState() => _HomePageState();
 }
 
 class _HomePageState extends State<HomePage> {
+  static const MethodChannel _documentChannel =
+  MethodChannel('com.docviewer.docviewer/document');
+
   bool _opening = false;
 
+  // Incoming document queue.
+  final List<Map<String, dynamic>> _incomingDocuments = [];
+
+  bool _processingIncomingDocuments = false;
+
+  @override
+  void initState() {
+    super.initState();
+
+    debugPrint("DOCVIEWER_DART: HOME PAGE INITIALIZED");
+
+    _documentChannel.setMethodCallHandler(_handleNativeCall);
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      debugPrint("DOCVIEWER_DART: POST FRAME CALLBACK");
+      _getInitialDocuments();
+    });
+  }
+
+  // --------------------------------------------------
+  // RECEIVE DOCUMENTS FROM ANDROID
+  // --------------------------------------------------
+
+  Future<dynamic> _handleNativeCall(MethodCall call) async {
+    debugPrint('DOCVIEWER: Native method: ${call.method}');
+    debugPrint('DOCVIEWER: Arguments: ${call.arguments}');
+
+    if (call.method == 'onDocumentReceived') {
+      final document =
+      Map<String, dynamic>.from(call.arguments as Map);
+
+      _enqueueIncomingDocument(document);
+    }
+
+    return null;
+  }
+
+  // Get documents received before Flutter was ready.
+
+  Future<void> _getInitialDocuments() async {
+    try {
+      debugPrint("DOCVIEWER_DART: REQUESTING PENDING DOCUMENTS");
+
+      final documents =
+      await _documentChannel.invokeMethod<List<dynamic>>(
+        'getPendingDocuments',
+      );
+
+      debugPrint("DOCVIEWER_DART: METHOD CHANNEL RESPONSE: $documents");
+
+      if (!mounted) return;
+
+      if (documents == null || documents.isEmpty) {
+        debugPrint("DOCVIEWER_DART: NO PENDING DOCUMENTS");
+        return;
+      }
+
+      for (final item in documents) {
+        debugPrint("DOCVIEWER_DART: RECEIVED DOCUMENT: $item");
+
+        if (item is Map) {
+          _enqueueIncomingDocument(
+            Map<String, dynamic>.from(item),
+          );
+        }
+      }
+    } catch (error, stackTrace) {
+      debugPrint("DOCVIEWER_DART: CHANNEL ERROR: $error");
+      debugPrintStack(stackTrace: stackTrace);
+    }
+  }
+
+  // Add each incoming document to the queue.
+  void _enqueueIncomingDocument(
+      Map<String, dynamic> document,
+      ) {
+    if (!mounted) return;
+    debugPrint("DOCVIEWER_DART: DOCUMENT ADDED TO QUEUE: $document");
+
+    _incomingDocuments.add(document);
+    _processIncomingDocuments();
+  }
+
+  // Process documents one by one.
+  Future<void> _processIncomingDocuments() async {
+    if (_processingIncomingDocuments || !mounted) return;
+
+    _processingIncomingDocuments = true;
+
+    try {
+      while (_incomingDocuments.isNotEmpty && mounted) {
+        final document = _incomingDocuments.removeAt(0);
+
+        await _openIncomingDocument(document);
+      }
+    } finally {
+      _processingIncomingDocuments = false;
+
+      if (_incomingDocuments.isNotEmpty && mounted) {
+        _processIncomingDocuments();
+      }
+    }
+  }
+
+  // --------------------------------------------------
+  // OPEN INCOMING DOCUMENT
+  // --------------------------------------------------
+
+  Future<void> _openIncomingDocument(
+      Map<String, dynamic> document,
+      ) async {
+    if (!mounted) return;
+
+    final path = document['path'] as String?;
+    final fileName =
+        document['fileName'] as String? ?? 'document.pdf';
+
+    if (path == null || path.isEmpty) {
+      _showMessage('Received PDF has an invalid file path.');
+      return;
+    }
+
+    try {
+      final file = File(path);
+
+      if (!await file.exists()) {
+        _showMessage('Received PDF file could not be found.');
+        return;
+      }
+
+      debugPrint('DOCVIEWER: Opening $fileName');
+      debugPrint('DOCVIEWER: File path = $path');
+
+      if (!mounted) return;
+
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => PdfReaderPage(
+            filePath: path,
+            fileName: fileName,
+          ),
+        ),
+      );
+    } catch (error, stackTrace) {
+      debugPrint('DOCVIEWER: PDF opening error: $error');
+      debugPrintStack(stackTrace: stackTrace);
+
+      if (mounted) {
+        _showMessage('Unable to open the received PDF.');
+      }
+    }
+  }
+
+  // --------------------------------------------------
+  // PICK PDF
+  // --------------------------------------------------
 
   Future<void> _pickPdf() async {
     if (_opening) return;
@@ -84,8 +295,12 @@ class _HomePageState extends State<HomePage> {
         ),
       );
     } catch (error) {
+      debugPrint('DOCVIEWER: File picker error: $error');
+
       if (mounted) {
-        _showMessage('Unable to open PDF. Please try another file.');
+        _showMessage(
+          'Unable to open PDF. Please try another file.',
+        );
       }
     } finally {
       if (mounted) {
@@ -94,52 +309,85 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  // --------------------------------------------------
+  // SNACKBAR MESSAGE
+  // --------------------------------------------------
 
   void _showMessage(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+      ..showSnackBar(
+        SnackBar(content: Text(message)),
+      );
   }
+
+  // --------------------------------------------------
+  // HOME UI
+  // --------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
     return Scaffold(
       appBar: AppBar(
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.picture_as_pdf_rounded, color: Color(0xFFD94343)),
-            SizedBox(width: 10),
-            Text(
+            const Icon(
+              Icons.picture_as_pdf_rounded,
+              color: Color(0xFFD94343),
+            ),
+            const SizedBox(width: 10),
+            const Text(
               'DocViewer',
-              style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: -0.4),
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.4,
+              ),
             ),
           ],
         ),
+        actions: [
+          IconButton(
+            tooltip: widget.isDarkMode
+                ? 'Switch to light mode'
+                : 'Switch to dark mode',
+            onPressed: widget.onThemeChanged,
+            icon: Icon(
+              widget.isDarkMode
+                  ? Icons.light_mode_rounded
+                  : Icons.dark_mode_rounded,
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
       ),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.fromLTRB(22, 24, 22, 28),
           children: [
-            const Text(
+            Text(
               'Your documents\nbeautifully simple.',
               style: TextStyle(
                 fontSize: 31,
                 height: 1.16,
                 fontWeight: FontWeight.w800,
                 letterSpacing: -1.0,
-                color: Color(0xFF17213B),
+                color: colors.onSurface,
               ),
             ),
             const SizedBox(height: 12),
-            const Text(
+            Text(
               'Open and read PDF files stored on your device.',
               style: TextStyle(
                 fontSize: 15,
                 height: 1.5,
-                color: Color(0xFF68728A),
+                color: colors.onSurfaceVariant,
               ),
             ),
             const SizedBox(height: 30),
+
+            // PDF CARD
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(22),
@@ -150,31 +398,31 @@ class _HomePageState extends State<HomePage> {
                       width: 58,
                       height: 58,
                       decoration: BoxDecoration(
-                        color: const Color(0xFFFFEEEE),
+                        color: colors.errorContainer,
                         borderRadius: BorderRadius.circular(18),
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.picture_as_pdf_rounded,
-                        color: Color(0xFFD94343),
+                        color: colors.onErrorContainer,
                         size: 31,
                       ),
                     ),
                     const SizedBox(height: 20),
-                    const Text(
+                    Text(
                       'Open a PDF file',
                       style: TextStyle(
                         fontSize: 21,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFF17213B),
+                        color: colors.onSurface,
                       ),
                     ),
                     const SizedBox(height: 8),
-                    const Text(
+                    Text(
                       'Choose a document from your phone, downloads, or a connected cloud storage provider.',
                       style: TextStyle(
                         fontSize: 14,
                         height: 1.5,
-                        color: Color(0xFF68728A),
+                        color: colors.onSurfaceVariant,
                       ),
                     ),
                     const SizedBox(height: 22),
@@ -192,8 +440,12 @@ class _HomePageState extends State<HomePage> {
                             color: Colors.white,
                           ),
                         )
-                            : const Icon(Icons.folder_open_rounded),
-                        label: Text(_opening ? 'Opening...' : 'Browse PDF files'),
+                            : const Icon(
+                          Icons.folder_open_rounded,
+                        ),
+                        label: Text(
+                          _opening ? 'Opening...' : 'Browse PDF files',
+                        ),
                         style: FilledButton.styleFrom(
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(15),
@@ -209,29 +461,37 @@ class _HomePageState extends State<HomePage> {
                 ),
               ),
             ),
+
             const SizedBox(height: 26),
-            const Text(
+
+            Text(
               'MADE FOR READING',
               style: TextStyle(
                 fontSize: 11,
                 letterSpacing: 1.5,
                 fontWeight: FontWeight.w800,
-                color: Color(0xFF8992A7),
+                color: colors.onSurfaceVariant,
               ),
             ),
+
             const SizedBox(height: 14),
+
             const _FeatureRow(
               icon: Icons.zoom_in_rounded,
               title: 'Zoom comfortably',
               subtitle: 'Pinch to zoom in and out of pages.',
             ),
+
             const SizedBox(height: 14),
+
             const _FeatureRow(
               icon: Icons.swap_vert_rounded,
               title: 'Smooth page scrolling',
               subtitle: 'Read long documents from beginning to end.',
             ),
+
             const SizedBox(height: 14),
+
             const _FeatureRow(
               icon: Icons.lock_outline_rounded,
               title: 'Your files stay on your device',
@@ -243,6 +503,10 @@ class _HomePageState extends State<HomePage> {
     );
   }
 }
+
+// --------------------------------------------------
+// 3. FEATURE ROW
+// --------------------------------------------------
 
 class _FeatureRow extends StatelessWidget {
   const _FeatureRow({
@@ -257,16 +521,21 @@ class _FeatureRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
     return Row(
       children: [
         Container(
           width: 45,
           height: 45,
           decoration: BoxDecoration(
-            color: const Color(0xFFECEFFF),
+            color: colors.primaryContainer,
             borderRadius: BorderRadius.circular(14),
           ),
-          child: Icon(icon, color: const Color(0xFF3157D5)),
+          child: Icon(
+            icon,
+            color: colors.onPrimaryContainer,
+          ),
         ),
         const SizedBox(width: 13),
         Expanded(
@@ -275,18 +544,18 @@ class _FeatureRow extends StatelessWidget {
             children: [
               Text(
                 title,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w700,
-                  color: Color(0xFF202A43),
+                  color: colors.onSurface,
                 ),
               ),
               const SizedBox(height: 3),
               Text(
                 subtitle,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
-                  color: Color(0xFF778198),
+                  color: colors.onSurfaceVariant,
                 ),
               ),
             ],
@@ -296,6 +565,10 @@ class _FeatureRow extends StatelessWidget {
     );
   }
 }
+
+// --------------------------------------------------
+// 4. PDF READER PAGE
+// --------------------------------------------------
 
 class PdfReaderPage extends StatelessWidget {
   const PdfReaderPage({
