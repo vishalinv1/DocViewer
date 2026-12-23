@@ -18,11 +18,37 @@ class _OfficeViewState extends State<OfficeView> {
   static const MethodChannel _channel =
   MethodChannel('com.docviewer.docviewer/document');
 
-  late final Future<Map<String, dynamic>?> _content =
-  _channel.invokeMapMethod<String, dynamic>(
-    'readOffice',
-    {'path': widget.filePath},
-  );
+  late Future<Map<String, dynamic>?> _content;
+
+  @override
+  void initState() {
+    super.initState();
+    _content = _load();
+  }
+
+  // Asks for the password until it is right or the user cancels.
+  Future<Map<String, dynamic>?> _load() async {
+    String? password;
+
+    while (true) {
+      try {
+        return await _channel.invokeMapMethod<String, dynamic>(
+          'readOffice',
+          {'path': widget.filePath, 'password': password},
+        );
+      } on PlatformException catch (error) {
+        final locked = error.code == 'password_required' ||
+            error.code == 'wrong_password';
+        if (!locked || !mounted) rethrow;
+
+        password = await askPassword(
+          context,
+          wrong: error.code == 'wrong_password',
+        );
+        if (password == null) rethrow;
+      }
+    }
+  }
 
   int _sheet = 0;
 
@@ -31,8 +57,27 @@ class _OfficeViewState extends State<OfficeView> {
     return FutureBuilder<Map<String, dynamic>?>(
       future: _content,
       builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+
         if (snapshot.hasError) {
-          return const Center(child: Text('Unable to read this file.'));
+          final error = snapshot.error;
+          final code = error is PlatformException ? error.code : '';
+
+          if (code == 'password_required' || code == 'wrong_password') {
+            return Center(
+              child: FilledButton(
+                onPressed: () => setState(() {
+                  _content = _load();
+                }),
+                child: const Text('Enter password'),
+              ),
+            );
+          }
+
+          final message = error is PlatformException ? error.message : null;
+          return Center(child: Text(message ?? 'Unable to read this file.'));
         }
 
         final content = snapshot.data;
@@ -104,4 +149,37 @@ class _OfficeViewState extends State<OfficeView> {
       },
     );
   }
+}
+
+// Returns null if the user cancels.
+Future<String?> askPassword(BuildContext context, {bool wrong = false}) {
+  var input = '';
+
+  return showDialog<String>(
+    context: context,
+    barrierDismissible: false,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('Password required'),
+      content: TextField(
+        autofocus: true,
+        obscureText: true,
+        decoration: InputDecoration(
+          hintText: 'Password',
+          errorText: wrong ? 'Wrong password. Try again.' : null,
+        ),
+        onChanged: (value) => input = value,
+        onSubmitted: (value) => Navigator.pop(dialogContext, value),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialogContext, input),
+          child: const Text('Open'),
+        ),
+      ],
+    ),
+  );
 }

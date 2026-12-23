@@ -44,6 +44,12 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
   String get _extension =>
       filePath.substring(filePath.lastIndexOf('.')).toLowerCase();
   String _csvQuery = '';
+  int _passwordAttempts = 0;
+
+  Future<String?> _askPdfPassword() async {
+    if (!mounted) return null;
+    return askPassword(context, wrong: _passwordAttempts++ > 0);
+  }
 
   final _viewerController = PdfViewerController();
   late final PdfTextSearcher _searcher = PdfTextSearcher(_viewerController)
@@ -425,6 +431,8 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
           : PdfViewer.file(
         filePath,
         controller: _viewerController,
+        passwordProvider: _askPdfPassword,
+        firstAttemptByEmptyPassword: true,
         params: PdfViewerParams(
           pagePaintCallbacks: [_searcher.pageTextMatchPaintCallback],
           pageDropShadow: const BoxShadow(
