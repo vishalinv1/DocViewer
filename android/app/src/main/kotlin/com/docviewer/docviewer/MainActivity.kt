@@ -98,7 +98,14 @@ class MainActivity : FlutterActivity() {
 
         val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/pdf"
+            type = "*/*"
+            putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf(
+                    "application/pdf", "text/csv", "text/comma-separated-values",
+                    "text/x-csv", "application/csv", "application/vnd.ms-excel"
+                )
+            )
             addFlags(
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or
                         Intent.FLAG_GRANT_WRITE_URI_PERMISSION
@@ -198,7 +205,7 @@ class MainActivity : FlutterActivity() {
 
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/pdf"
+            type = if (newName.endsWith(".csv")) "text/csv" else "application/pdf"
             putExtra(Intent.EXTRA_TITLE, newName)
         }
         startActivityForResult(intent, SAVE_COPY)
@@ -259,7 +266,7 @@ class MainActivity : FlutterActivity() {
             result.error("read_only", "This file is read-only.", null)
         } catch (e: Exception) {
             Log.e(TAG, "Delete failed", e)
-            result.error("delete", "Unable to delete this PDF.", null)
+            result.error("delete", "Unable to delete this file.", null)
         }
     }
 
@@ -271,7 +278,16 @@ class MainActivity : FlutterActivity() {
             throw Exception("Could not create document cache directory")
         }
 
-        val outputFile = File.createTempFile("incoming_", ".pdf", directory)
+        val mimeType = contentResolver.getType(uri) ?: ""
+        val lowerName = fileName.lowercase()
+        val extension = when {
+            lowerName.endsWith(".csv") -> ".csv"
+            lowerName.endsWith(".pdf") || mimeType == "application/pdf" -> ".pdf"
+            mimeType.contains("csv") || mimeType.contains("comma-separated") -> ".csv"
+            else -> throw Exception("Only PDF and CSV files are supported")
+        }
+
+        val outputFile = File.createTempFile("incoming_", extension, directory)
         val inputStream = contentResolver.openInputStream(uri)
             ?: throw Exception("Unable to read selected document")
 
@@ -282,7 +298,7 @@ class MainActivity : FlutterActivity() {
         return mapOf(
             "path" to outputFile.absolutePath,
             "fileName" to fileName,
-            "mimeType" to (contentResolver.getType(uri) ?: "application/pdf"),
+            "mimeType" to mimeType,
             "uri" to uri.toString()
         )
     }
