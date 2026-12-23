@@ -311,7 +311,7 @@ class _HomePageState extends State<HomePage> {
 
       if (mounted) {
         _showMessage(
-          'Unable to open. Choose a PDF or CSV file.',
+          'Unable to open. Choose a supported file.',
         );
       }
     } finally {
@@ -430,7 +430,7 @@ class _HomePageState extends State<HomePage> {
             ),
             const SizedBox(height: 12),
             Text(
-              'Open and read PDF and CSV files stored on your device.',
+              'Open and read PDF, CSV, Word, Excel and PowerPoint files stored on your device.',
               style: TextStyle(
                 fontSize: 15,
                 height: 1.5,
