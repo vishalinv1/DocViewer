@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import 'csv_view.dart';
 import 'office_view.dart';
+import 'read_aloud.dart';
 
 // --------------------------------------------------
 // 4. PDF READER PAGE
@@ -45,6 +47,44 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
       filePath.substring(filePath.lastIndexOf('.')).toLowerCase();
   String _csvQuery = '';
   int _passwordAttempts = 0;
+  bool _reading = false;
+  Map<String, dynamic>? _officeContent;
+
+  // Collects the text of the open file for Read aloud.
+  Future<String> _textToRead() async {
+    if (isPdf) {
+      if (!_viewerController.isReady) throw Exception('PDF not ready');
+      final start = _viewerController.pageNumber ?? 1;
+
+      final text = await _viewerController.useDocument((document) async {
+        final buffer = StringBuffer();
+        for (final page in document.pages.skip(start - 1)) {
+          final pageText = await page.loadText();
+          buffer.writeln(pageText?.fullText ?? '');
+        }
+        return buffer.toString();
+      });
+      return text ?? '';
+    }
+
+    String table(Iterable<dynamic> rows) =>
+        rows.map((row) => (row as List).join(', ')).join('.\n\n');
+
+    if (isCsv) {
+      final bytes = await File(filePath).readAsBytes();
+      return table(parseCsv(utf8.decode(bytes, allowMalformed: true)));
+    }
+
+    final content = _officeContent;
+    if (content == null) throw Exception('File not loaded yet');
+
+    final paragraphs = content['paragraphs'] as List?;
+    if (paragraphs != null) return paragraphs.join('\n\n');
+
+    return (content['sheets'] as List)
+        .map((sheet) => '${sheet['name']}.\n\n${table(sheet['rows'] as List)}')
+        .join('.\n\n');
+  }
 
   Future<String?> _askPdfPassword() async {
     if (!mounted) return null;
@@ -317,6 +357,7 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
             tooltip: 'More options',
             icon: const Icon(Icons.more_vert_rounded),
             onSelected: (value) {
+              if (value == 'read') setState(() => _reading = true);
               if (value == 'search') setState(() => _showSearch = true);
               if (value == 'page') {
                 showGoToPageDialog(context, _viewerController);
@@ -330,6 +371,16 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
               var darkMode = Theme.of(context).brightness == Brightness.dark;
 
               return [
+                const PopupMenuItem<String>(
+                  value: 'read',
+                  child: Row(
+                    children: [
+                      Icon(Icons.volume_up_rounded),
+                      SizedBox(width: 12),
+                      Text('Read aloud'),
+                    ],
+                  ),
+                ),
                 const PopupMenuItem<String>(
                   value: 'search',
                   child: Row(
@@ -424,10 +475,20 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
           ),
         ],
       ),
+      bottomNavigationBar: _reading
+          ? ReadAloudBar(
+        loadText: _textToRead,
+        onClose: () => setState(() => _reading = false),
+      )
+          : null,
       body: isCsv
           ? CsvView(filePath: filePath, query: _csvQuery)
           : !isPdf
-          ? OfficeView(filePath: filePath, query: _csvQuery)
+          ? OfficeView(
+        filePath: filePath,
+        query: _csvQuery,
+        onContent: (content) => _officeContent = content,
+      )
           : PdfViewer.file(
         filePath,
         controller: _viewerController,

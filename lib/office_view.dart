@@ -5,7 +5,15 @@ import 'csv_view.dart';
 
 // Read-only preview of Word and Excel files.
 class OfficeView extends StatefulWidget {
-  const OfficeView({super.key, required this.filePath, this.query = ''});
+  const OfficeView({
+    super.key,
+    required this.filePath,
+    this.query = '',
+    this.onContent,
+  });
+
+  // Gives the loaded text to Read aloud.
+  final ValueChanged<Map<String, dynamic>>? onContent;
 
   final String filePath;
   final String query;
@@ -32,10 +40,12 @@ class _OfficeViewState extends State<OfficeView> {
 
     while (true) {
       try {
-        return await _channel.invokeMapMethod<String, dynamic>(
+        final content = await _channel.invokeMapMethod<String, dynamic>(
           'readOffice',
           {'path': widget.filePath, 'password': password},
         );
+        if (content != null && mounted) widget.onContent?.call(content);
+        return content;
       } on PlatformException catch (error) {
         final locked = error.code == 'password_required' ||
             error.code == 'wrong_password';

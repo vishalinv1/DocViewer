@@ -57,6 +57,10 @@
     </application>
 
     <queries>
+        <!-- Needed for Read aloud on Android 11 and newer -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT" />
             <data android:mimeType="text/plain" />
