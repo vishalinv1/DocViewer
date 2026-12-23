@@ -1,4 +1,3 @@
-
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -64,7 +63,15 @@ List<List<String>> parseCsv(String text) {
 
 // Shows a CSV file as a table. The first row is the header.
 class CsvView extends StatefulWidget {
-  const CsvView({super.key, required this.filePath, this.query = ''});
+  const CsvView({
+    super.key,
+    this.filePath = '',
+    this.rows,
+    this.query = '',
+  });
+
+  // Rows already read from an Excel sheet.
+  final List<List<String>>? rows;
 
   final String filePath;
   final String query;
@@ -77,6 +84,7 @@ class _CsvViewState extends State<CsvView> {
   late final Future<List<List<String>>> _rows = _load();
 
   Future<List<List<String>>> _load() async {
+    if (widget.rows != null) return widget.rows!;
     final bytes = await File(widget.filePath).readAsBytes();
     return compute(parseCsv, utf8.decode(bytes, allowMalformed: true));
   }

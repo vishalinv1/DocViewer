@@ -6,6 +6,7 @@ import 'package:pdfrx/pdfrx.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import 'csv_view.dart';
+import 'office_view.dart';
 
 // --------------------------------------------------
 // 4. PDF READER PAGE
@@ -39,7 +40,9 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
   String get filePath => widget.filePath;
 
   bool get isCsv => filePath.toLowerCase().endsWith('.csv');
-  String get _extension => isCsv ? '.csv' : '.pdf';
+  bool get isPdf => filePath.toLowerCase().endsWith('.pdf');
+  String get _extension =>
+      filePath.substring(filePath.lastIndexOf('.')).toLowerCase();
   String _csvQuery = '';
 
   final _viewerController = PdfViewerController();
@@ -52,7 +55,7 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
   }
 
   void _closeSearch() {
-    if (!isCsv) _searcher.resetTextSearch();
+    if (isPdf) _searcher.resetTextSearch();
     setState(() {
       _showSearch = false;
       _csvQuery = '';
@@ -69,7 +72,7 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
   // Renames the original file on the phone.
   Future<void> _renamePdf(BuildContext context) async {
     var input = fileName.replaceFirst(
-      RegExp(r'\.(pdf|csv)$', caseSensitive: false),
+      RegExp(r'\.(pdf|csv|docx?|xls[xm]?)$', caseSensitive: false),
       '',
     );
 
@@ -225,7 +228,17 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
 
       await SharePlus.instance.share(
         ShareParams(
-          files: [XFile.fromData(bytes, mimeType: isCsv ? 'text/csv' : 'application/pdf')],
+          files: [XFile.fromData(bytes, mimeType: const {
+            '.pdf': 'application/pdf',
+            '.csv': 'text/csv',
+            '.doc': 'application/msword',
+            '.docx':
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            '.xls': 'application/vnd.ms-excel',
+            '.xlsx':
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            '.xlsm': 'application/vnd.ms-excel.sheet.macroEnabled.12',
+          }[_extension])],
           fileNameOverrides: [name],
         ),
       );
@@ -270,7 +283,7 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
         ),
         bottom: !_showSearch
             ? null
-            : isCsv
+            : !isPdf
             ? PreferredSize(
           preferredSize: const Size.fromHeight(56),
           child: Padding(
@@ -278,7 +291,7 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
             child: TextField(
               autofocus: true,
               decoration: InputDecoration(
-                hintText: 'Search rows',
+                hintText: 'Search',
                 suffixIcon: IconButton(
                   onPressed: _closeSearch,
                   icon: const Icon(Icons.close_rounded),
@@ -318,7 +331,7 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
                     ],
                   ),
                 ),
-                if (!isCsv)
+                if (isPdf)
                   const PopupMenuItem<String>(
                     value: 'page',
                     child: Row(
@@ -349,7 +362,7 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
                     ],
                   ),
                 ),
-                if (!isCsv)
+                if (isPdf)
                   const PopupMenuItem<String>(
                     value: 'print',
                     child: Row(
@@ -404,6 +417,8 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
       ),
       body: isCsv
           ? CsvView(filePath: filePath, query: _csvQuery)
+          : !isPdf
+          ? OfficeView(filePath: filePath, query: _csvQuery)
           : PdfViewer.file(
         filePath,
         controller: _viewerController,

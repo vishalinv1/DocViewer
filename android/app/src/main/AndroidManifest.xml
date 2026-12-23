@@ -25,7 +25,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- Receive PDF and CSV files from other Android apps -->
+            <!-- Receive documents from other Android apps -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
 
@@ -38,6 +38,12 @@
                 <data android:mimeType="text/comma-separated-values" />
                 <data android:mimeType="text/x-csv" />
                 <data android:mimeType="application/csv" />
+                <data android:mimeType="application/msword" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+                <data android:mimeType="application/vnd.ms-excel" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+                <data android:mimeType="application/vnd.ms-excel.sheet.macroEnabled.12" />
+                <data android:mimeType="application/vnd.ms-excel.sheet.macroenabled.12" />
             </intent-filter>
 
         </activity>

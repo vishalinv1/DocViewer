@@ -61,6 +61,18 @@ class MainActivity : FlutterActivity() {
                     call.argument<String>("uri"),
                     result
                 )
+                "readOffice" -> {
+                    val path = call.argument<String>("path")!!
+                    Thread {
+                        try {
+                            val content = OfficeReader.read(path)
+                            runOnUiThread { result.success(content) }
+                        } catch (e: Throwable) {
+                            Log.e(TAG, "Unable to read file", e)
+                            runOnUiThread { result.error("read", e.message, null) }
+                        }
+                    }.start()
+                }
                 else -> result.notImplemented()
             }
         }
@@ -103,7 +115,12 @@ class MainActivity : FlutterActivity() {
                 Intent.EXTRA_MIME_TYPES,
                 arrayOf(
                     "application/pdf", "text/csv", "text/comma-separated-values",
-                    "text/x-csv", "application/csv", "application/vnd.ms-excel"
+                    "text/x-csv", "application/csv", "application/vnd.ms-excel",
+                    "application/msword",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "application/vnd.ms-excel.sheet.macroEnabled.12",
+                    "application/vnd.ms-excel.sheet.macroenabled.12"
                 )
             )
             addFlags(
@@ -205,7 +222,9 @@ class MainActivity : FlutterActivity() {
 
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = if (newName.endsWith(".csv")) "text/csv" else "application/pdf"
+            type = android.webkit.MimeTypeMap.getSingleton()
+                .getMimeTypeFromExtension(newName.substringAfterLast('.').lowercase())
+                ?: "application/octet-stream"
             putExtra(Intent.EXTRA_TITLE, newName)
         }
         startActivityForResult(intent, SAVE_COPY)
@@ -280,11 +299,22 @@ class MainActivity : FlutterActivity() {
 
         val mimeType = contentResolver.getType(uri) ?: ""
         val lowerName = fileName.lowercase()
+        val office = Regex("\\.(docx?|xls[xm]?)$").find(lowerName)?.value
+        val officeType = when {
+            mimeType == "application/msword" -> ".doc"
+            mimeType.endsWith("wordprocessingml.document") -> ".docx"
+            mimeType.endsWith("spreadsheetml.sheet") -> ".xlsx"
+            mimeType.lowercase().endsWith("macroenabled.12") -> ".xlsm"
+            mimeType == "application/vnd.ms-excel" -> ".xls"
+            else -> null
+        }
         val extension = when {
+            office != null -> office
             lowerName.endsWith(".csv") -> ".csv"
             lowerName.endsWith(".pdf") || mimeType == "application/pdf" -> ".pdf"
             mimeType.contains("csv") || mimeType.contains("comma-separated") -> ".csv"
-            else -> throw Exception("Only PDF and CSV files are supported")
+            officeType != null -> officeType
+            else -> throw Exception("This file type is not supported")
         }
 
         val outputFile = File.createTempFile("incoming_", extension, directory)
