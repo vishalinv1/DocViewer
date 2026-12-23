@@ -4,6 +4,7 @@ import android.util.Xml
 import org.apache.poi.hssf.usermodel.HSSFWorkbook
 import org.apache.poi.hwpf.HWPFDocument
 import org.apache.poi.hwpf.extractor.WordExtractor
+import org.apache.poi.poifs.filesystem.POIFSFileSystem
 import org.apache.poi.ss.usermodel.CellType
 import org.apache.poi.ss.usermodel.DataFormatter
 import org.xmlpull.v1.XmlPullParser
@@ -24,6 +25,8 @@ object OfficeReader {
         "doc" -> mapOf("paragraphs" to doc(path))
         "xlsx", "xlsm" -> ZipFile(path).use { mapOf("sheets" to xlsx(it)) }
         "xls" -> mapOf("sheets" to xls(path))
+        "pptx" -> ZipFile(path).use { mapOf("paragraphs" to pptx(it)) }
+        "ppt" -> mapOf("paragraphs" to ppt(path))
         else -> throw Exception("Unsupported file type")
     }
 
@@ -78,6 +81,105 @@ object OfficeReader {
             }
         )
         return paragraphs
+    }
+
+    private fun pptx(zip: ZipFile): List<String> {
+        val targets = mutableMapOf<String, String>()
+        parse(zip, "ppt/_rels/presentation.xml.rels", onStart = {
+            if (it.name == "Relationship") {
+                val target = it.attr("Target")!!.removePrefix("/").removePrefix("ppt/")
+                targets[it.attr("Id")!!] = "ppt/$target"
+            }
+        })
+
+        // Slide order comes from the presentation, not the file names.
+        val slides = mutableListOf<String>()
+        parse(zip, "ppt/presentation.xml", onStart = {
+            if (it.name == "sldId") {
+                val id = it.getAttributeValue(
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+                    "id"
+                )
+                targets[id]?.let(slides::add)
+            }
+        })
+
+        val result = mutableListOf<String>()
+        slides.forEachIndexed { index, path ->
+            result.add("— Slide ${index + 1} —")
+            val line = StringBuilder()
+            var inText = false
+
+            parse(
+                zip, path,
+                onStart = { if (it.name == "t") inText = true },
+                onText = { if (inText) line.append(it) },
+                onEnd = {
+                    if (it == "t") inText = false
+                    if (it == "p" && line.isNotBlank()) {
+                        result.add(line.toString())
+                        line.clear()
+                    }
+                }
+            )
+        }
+        return result
+    }
+
+    // Reads only the text records of an old .ppt file.
+    private fun ppt(path: String): List<String> {
+        val data = File(path).inputStream().use { input ->
+            POIFSFileSystem(input).use { fs ->
+                fs.createDocumentInputStream("PowerPoint Document").use { it.readBytes() }
+            }
+        }
+
+        fun number(at: Int, size: Int): Int =
+            (0 until size).fold(0) { n, i ->
+                n or ((data[at + i].toInt() and 0xFF) shl (8 * i))
+            }
+
+        // Titles and body text are kept in one list, other text boxes per slide.
+        val outline = mutableListOf<MutableList<String>>()
+        val boxes = mutableListOf<MutableList<String>>()
+
+        fun walk(start: Int, end: Int, target: MutableList<MutableList<String>>?) {
+            var at = start
+            while (at + 8 <= end) {
+                val header = number(at, 2)
+                val type = number(at + 2, 2)
+                val length = number(at + 4, 4)
+                val body = at + 8
+                if (length < 0 || length > end - body) return
+
+                var next = target
+                if (type == 4080 && header shr 4 == 0) next = outline
+                if (type == 1006) {
+                    boxes.add(mutableListOf())
+                    next = boxes
+                }
+                if (type == 1011 && target === outline) outline.add(mutableListOf())
+
+                if (header and 0xF == 0xF) {
+                    walk(body, body + length, next)
+                } else if (type == 4000 || type == 4008) {
+                    val charset = if (type == 4000) Charsets.UTF_16LE else Charsets.ISO_8859_1
+                    target?.lastOrNull()?.addAll(
+                        String(data, body, length, charset)
+                            .split('\r', '\u000B')
+                            .filter { it.isNotBlank() }
+                    )
+                }
+                at = body + length
+            }
+        }
+        walk(0, data.size, null)
+
+        return (0 until maxOf(outline.size, boxes.size)).flatMap { i ->
+            listOf("— Slide ${i + 1} —") +
+                    outline.getOrElse(i) { mutableListOf<String>() } +
+                    boxes.getOrElse(i) { mutableListOf<String>() }
+        }
     }
 
     private fun doc(path: String): List<String> =

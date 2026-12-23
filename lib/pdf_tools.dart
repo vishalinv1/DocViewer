@@ -72,7 +72,7 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
   // Renames the original file on the phone.
   Future<void> _renamePdf(BuildContext context) async {
     var input = fileName.replaceFirst(
-      RegExp(r'\.(pdf|csv|docx?|xls[xm]?)$', caseSensitive: false),
+      RegExp(r'\.(pdf|csv|docx?|xls[xm]?|pptx?)$', caseSensitive: false),
       '',
     );
 
@@ -234,6 +234,9 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
             '.doc': 'application/msword',
             '.docx':
             'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            '.ppt': 'application/vnd.ms-powerpoint',
+            '.pptx':
+            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
             '.xls': 'application/vnd.ms-excel',
             '.xlsx':
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

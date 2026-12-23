@@ -430,7 +430,7 @@ class _HomePageState extends State<HomePage> {
             ),
             const SizedBox(height: 12),
             Text(
-              'Open and read PDF, CSV, Word and Excel files stored on your device.',
+              'Open and read PDF, CSV, Word, Excel and PowerPoint files stored on your device.',
               style: TextStyle(
                 fontSize: 15,
                 height: 1.5,

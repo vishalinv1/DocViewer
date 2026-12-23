@@ -116,6 +116,8 @@ class MainActivity : FlutterActivity() {
                 arrayOf(
                     "application/pdf", "text/csv", "text/comma-separated-values",
                     "text/x-csv", "application/csv", "application/vnd.ms-excel",
+                    "application/vnd.ms-powerpoint",
+                    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
                     "application/msword",
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -299,13 +301,15 @@ class MainActivity : FlutterActivity() {
 
         val mimeType = contentResolver.getType(uri) ?: ""
         val lowerName = fileName.lowercase()
-        val office = Regex("\\.(docx?|xls[xm]?)$").find(lowerName)?.value
+        val office = Regex("\\.(docx?|xls[xm]?|pptx?)$").find(lowerName)?.value
         val officeType = when {
             mimeType == "application/msword" -> ".doc"
             mimeType.endsWith("wordprocessingml.document") -> ".docx"
             mimeType.endsWith("spreadsheetml.sheet") -> ".xlsx"
             mimeType.lowercase().endsWith("macroenabled.12") -> ".xlsm"
             mimeType == "application/vnd.ms-excel" -> ".xls"
+            mimeType == "application/vnd.ms-powerpoint" -> ".ppt"
+            mimeType.endsWith("presentationml.presentation") -> ".pptx"
             else -> null
         }
         val extension = when {
