@@ -1,58 +1,91 @@
 # DocViewer
 
-A Flutter/Dart Android PDF viewer starter project.
+A Flutter Android app for reading PDF, CSV, Word, Excel and PowerPoint files.
+
+## Features
+
+| File type | What you see |
+|---|---|
+| PDF | Full pages with zoom, scrolling, search, go to page and print |
+| CSV | Table with search |
+| XLS, XLSX, XLSM | Text preview as tables, one sheet at a time (up to 5,000 rows) |
+| DOC, DOCX | Text preview |
+| PPT, PPTX | Text preview, slide by slide |
+
+All file types also support:
+
+- Share
+- Rename and delete, where the file's source allows it
+- Dark mode (remembered between launches)
+
+The app opens files from its own **Browse** button (Android system picker) or from another app's "Open with" menu. The version name is shown at the bottom of the home screen.
+
+## Limitations
+
+- Word, Excel and PowerPoint previews show text and cell values only, without images, charts or original layout. Macros do not run.
+- Older `.ppt` files may show text out of order or more than once.
+- Password-protected files are not supported.
+- Files opened from apps such as WhatsApp or some file managers are read-only. Rename offers to save a copy instead, and delete is not available.
 
 ## Stack
-- Flutter 3.50 stable
-- Dart 3.14
-- `pdfrx: ^3.7.1` (PDFium-based PDF rendering)
-- `file_picker: ^13.6.3` (Android system document picker)
-- Android minimum SDK: API 21 (Android 5.0)
-- Compile SDK: 36
 
-> API 21 is selected to maximize device reach. It does not guarantee exactly 98% coverage; Android version distribution changes over time.
+- Flutter 3.50 stable, Dart 3.14
+- `pdfrx` (PDF rendering)
+- `printing`, `share_plus`, `shared_preferences`, `package_info_plus`
+- Apache POI `poi-scratchpad:4.1.2` (DOC, XLS and PPT)
+- Android minimum SDK: 26 (Android 8.0)
+- Java 17
 
-## Create the Android project in Android Studio
+See `pubspec.yaml` for package versions.
 
-Install Flutter 3.50 stable and Android SDK 36, then open the Android Studio terminal (CMD is fine).
+## Project files
 
-1. Create a Flutter project with Android support:
+| File | Purpose |
+|---|---|
+| `lib/main.dart` | Theme, home screen and incoming files |
+| `lib/pdf_tools.dart` | Viewer screen, PDF tools and file actions |
+| `lib/csv_view.dart` | Table view |
+| `lib/office_view.dart` | Word, Excel and PowerPoint previews |
+| `MainActivity.kt` | File picker, rename, delete and save copy |
+| `OfficeReader.kt` | Reads Word, Excel and PowerPoint files |
+
+The Kotlin files are in `android/app/src/main/kotlin/com/docviewer/docviewer/`.
+
+## Setup
+
+1. Create a Flutter project:
 
    ```bash
    flutter create --platforms=android --org com.docviewer docviewer
    ```
 
-2. Copy this package's `lib/main.dart` into the generated project's `lib/main.dart`.
-3. Replace the generated `pubspec.yaml` with this project's `pubspec.yaml`.
-4. In `android/app/build.gradle.kts`, set:
+2. Copy in the files listed above, along with `pubspec.yaml`, `android/app/src/main/AndroidManifest.xml` and the `assets/` folder.
+
+3. In `android/app/build.gradle.kts`, set the minimum SDK and add the library:
 
    ```kotlin
    android {
-       namespace = "com.docviewer.docviewer"
-       compileSdk = 36
-
        defaultConfig {
-           applicationId = "com.docviewer.docviewer"
-           minSdk = 21
-           targetSdk = flutter.targetSdkVersion
+           minSdk = 26
        }
+   }
+
+   dependencies {
+       implementation("org.apache.poi:poi-scratchpad:4.1.2")
    }
    ```
 
-   Keep the other generated Gradle settings and plugin declarations from Flutter 3.50.
+4. Create `android/app/proguard-rules.pro` for release builds:
 
-5. In `android/app/src/main/AndroidManifest.xml`, set the application label to `DocViewer`:
-
-   ```xml
-   <application
-       android:label="DocViewer"
-       android:name="${applicationName}"
-       android:icon="@mipmap/ic_launcher">
+   ```
+   -keep class org.apache.poi.** { *; }
+   -dontwarn org.apache.poi.**
+   -dontwarn org.apache.commons.**
+   -dontwarn java.awt.**
+   -dontwarn javax.**
    ```
 
-   Keep the rest of the generated manifest. No broad storage permission is needed; the app uses Android's system document picker.
-
-6. Fetch dependencies and run:
+5. Run the app:
 
    ```bash
    flutter pub get
@@ -61,15 +94,11 @@ Install Flutter 3.50 stable and Android SDK 36, then open the Android Studio ter
 
 ## Build the APK
 
-For a release APK:
-
 ```bash
 flutter build apk --release
 ```
 
-The APK will be generated at:
-
-`build/app/outputs/flutter-apk/docviewer-0.1.apk`
+Output: `build/app/outputs/flutter-apk/app-release.apk`
 
 For smaller APKs per CPU architecture:
 
@@ -78,7 +107,8 @@ flutter build apk --release --split-per-abi
 ```
 
 ## Notes
-- PDFs are selected through Android's Storage Access Framework via the system picker.
-- The app does not request unrestricted storage access.
-- The source package is provided; an APK must be built with the Flutter and Android SDK toolchain.
-- Test on physical devices, especially Android 5.0/API 21, before distribution.
+
+- The app does not request broad storage access and does not upload your files.
+- Release builds are currently signed with debug keys. Add your own signing config before publishing.
+- Apache POI 4.1.2 is an older release. Review its known security issues before publishing.
+- Test on physical devices, including Android 8.0, before distribution.
