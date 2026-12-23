@@ -1,36 +1,35 @@
-
 package com.docviewer.docviewer
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
-import java.util.Locale
 
 class MainActivity : FlutterActivity() {
 
     companion object {
-        private const val CHANNEL =
-            "com.docviewer.docviewer/document"
-
+        private const val CHANNEL = "com.docviewer.docviewer/document"
         private const val TAG = "DOCVIEWER_DEBUG"
+        private const val PICK_PDF = 4101
+        private const val SAVE_COPY = 4102
     }
 
     private var documentChannel: MethodChannel? = null
+    private var pickResult: MethodChannel.Result? = null
+    private var saveResult: MethodChannel.Result? = null
+    private var savePath: String? = null
 
     // Documents wait here until Flutter is ready.
-    private val pendingDocuments =
-        mutableListOf<Map<String, String>>()
-
+    private val pendingDocuments = mutableListOf<Map<String, String>>()
     private var flutterReady = false
 
-    override fun configureFlutterEngine(
-        flutterEngine: FlutterEngine
-    ) {
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
         documentChannel = MethodChannel(
@@ -39,192 +38,274 @@ class MainActivity : FlutterActivity() {
         )
 
         documentChannel?.setMethodCallHandler { call, result ->
-
             when (call.method) {
-
                 "getPendingDocuments" -> {
-
-                    Log.d(TAG, "Flutter requested pending documents")
-
-                    // Dart has registered its message handler.
                     flutterReady = true
-
                     val documents = pendingDocuments.toList()
-
                     pendingDocuments.clear()
-
                     result.success(documents)
-
-                    // Deliver anything that arrived during the handshake.
                     deliverPendingDocuments()
                 }
-
+                "pickPdf" -> pickPdf(result)
+                "renameDocument" -> renameDocument(
+                    call.argument<String>("uri"),
+                    call.argument<String>("newName"),
+                    result
+                )
+                "saveCopy" -> saveCopy(
+                    call.argument<String>("path"),
+                    call.argument<String>("newName"),
+                    result
+                )
+                "deleteDocument" -> deleteDocument(
+                    call.argument<String>("uri"),
+                    result
+                )
                 else -> result.notImplemented()
             }
         }
     }
 
-    override fun onCreate(
-        savedInstanceState: android.os.Bundle?
-    ) {
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
-
-        Log.d(TAG, "Activity created")
-
         handleIncomingIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-
         setIntent(intent)
-
-        Log.d(TAG, "New intent received")
-
         handleIncomingIntent(intent)
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val uri = intent.data ?: return
 
-        Log.d(TAG, "handleIncomingIntent called")
-        Log.d(TAG, "Action: ${intent?.action}")
-        Log.d(TAG, "URI: ${intent?.data}")
-        Log.d(TAG, "MIME: ${intent?.type}")
+        try {
+            pendingDocuments.add(copyToCache(uri))
+            deliverPendingDocuments()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to receive incoming document", e)
+        }
+    }
 
-        if (intent?.action != Intent.ACTION_VIEW) {
-            Log.d(TAG, "Ignoring non-VIEW intent")
+    private fun pickPdf(result: MethodChannel.Result) {
+        if (pickResult != null) {
+            result.error("busy", "The file picker is already open.", null)
+            return
+        }
+        pickResult = result
+
+        val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/pdf"
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }
+        startActivityForResult(picker, PICK_PDF)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == SAVE_COPY) {
+            finishSaveCopy(if (resultCode == Activity.RESULT_OK) data?.data else null)
             return
         }
 
-        val uri = intent.data
+        if (requestCode != PICK_PDF) {
+            super.onActivityResult(requestCode, resultCode, data)
+            return
+        }
 
-        if (uri == null) {
-            Log.e(TAG, "Incoming URI is null")
+        val result = pickResult ?: return
+        pickResult = null
+
+        val uri = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            result.success(null)
+            return
+        }
+
+        // Copy off the main thread so large PDFs don't freeze the app.
+        Thread {
+            try {
+                val document = copyToCache(uri)
+                runOnUiThread { result.success(document) }
+            } catch (e: Exception) {
+                runOnUiThread { result.error("open", e.message, null) }
+            }
+        }.start()
+    }
+
+    private fun renameDocument(
+        uriText: String?,
+        newName: String?,
+        result: MethodChannel.Result
+    ) {
+        val uri = uriText?.let { Uri.parse(it) }
+
+        if (uri == null || newName == null || !canRename(uri)) {
+            result.error("read_only", "This file is read-only.", null)
             return
         }
 
         try {
+            val newUri = DocumentsContract.renameDocument(
+                contentResolver,
+                uri,
+                newName
+            ) ?: throw Exception("Rename failed")
 
-            val fileName = getFileName(uri)
+            val actualName = runCatching { getFileName(newUri) }
+                .getOrDefault(newName)
 
-            val mimeType = contentResolver.getType(uri)
-                ?: intent.type
-                ?: "application/octet-stream"
-
-            val rawExtension = fileName
-                .substringAfterLast(".", "")
-                .lowercase(Locale.ROOT)
-
-            val extension = if (
-                rawExtension.matches(Regex("[a-z0-9]{1,10}"))
-            ) {
-                rawExtension
-            } else {
-                "pdf"
-            }
-
-            val directory = File(
-                cacheDir,
-                "incoming_documents"
+            result.success(
+                mapOf("uri" to newUri.toString(), "fileName" to actualName)
             )
-
-            if (!directory.exists() && !directory.mkdirs()) {
-                throw Exception("Could not create document cache directory")
-            }
-
-            val outputFile = File.createTempFile(
-                "incoming_",
-                ".$extension",
-                directory
-            )
-
-            Log.d(TAG, "Copying document: $fileName")
-
-            val inputStream = contentResolver.openInputStream(uri)
-                ?: throw Exception("Unable to read selected document")
-
-            inputStream.use { input ->
-
-                outputFile.outputStream().buffered().use { output ->
-
-                    input.copyTo(output)
-
-                }
-            }
-
-            Log.d(
-                TAG,
-                "PDF copied successfully: ${outputFile.absolutePath}"
-            )
-
-            val document = mapOf(
-                "path" to outputFile.absolutePath,
-                "fileName" to fileName,
-                "mimeType" to mimeType
-            )
-
-            // Always queue first. Never send before Dart is ready.
-            pendingDocuments.add(document)
-
-            deliverPendingDocuments()
-
+        } catch (e: SecurityException) {
+            result.error("read_only", "This file is read-only.", null)
         } catch (e: Exception) {
-
-            Log.e(TAG, "Failed to receive incoming document", e)
-
+            Log.e(TAG, "Rename failed", e)
+            result.error(
+                "rename",
+                "Rename failed. A file with that name may already exist.",
+                null
+            )
         }
     }
 
-    private fun deliverPendingDocuments() {
+    // Only Android "document" links with the rename flag can be renamed.
+    private fun canRename(uri: Uri): Boolean = runCatching {
+        DocumentsContract.isDocumentUri(this, uri) &&
+                contentResolver.query(
+                    uri,
+                    arrayOf(DocumentsContract.Document.COLUMN_FLAGS),
+                    null, null, null
+                )?.use {
+                    it.moveToFirst() && it.getInt(0) and
+                            DocumentsContract.Document.FLAG_SUPPORTS_RENAME != 0
+                } == true
+    }.getOrDefault(false)
 
-        if (!flutterReady) {
-            Log.d(TAG, "Flutter not ready; keeping documents queued")
+    private fun saveCopy(path: String?, newName: String?, result: MethodChannel.Result) {
+        if (path == null || newName == null || saveResult != null) {
+            result.error("save", "Unable to save a copy.", null)
+            return
+        }
+        saveResult = result
+        savePath = path
+
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_TITLE, newName)
+        }
+        startActivityForResult(intent, SAVE_COPY)
+    }
+
+    private fun finishSaveCopy(uri: Uri?) {
+        val result = saveResult ?: return
+        val path = savePath
+        saveResult = null
+        savePath = null
+
+        if (uri == null || path == null) {
+            result.success(null)
             return
         }
 
+        Thread {
+            try {
+                val output = contentResolver.openOutputStream(uri)
+                    ?: throw Exception("Unable to write file")
+                output.use { out -> File(path).inputStream().use { it.copyTo(out) } }
+
+                val saved = mapOf("uri" to uri.toString(), "fileName" to getFileName(uri))
+                runOnUiThread { result.success(saved) }
+            } catch (e: Exception) {
+                Log.e(TAG, "Save copy failed", e)
+                runOnUiThread { result.error("save", "Unable to save a copy.", null) }
+            }
+        }.start()
+    }
+
+    private fun deleteDocument(uriText: String?, result: MethodChannel.Result) {
+        val uri = uriText?.let { Uri.parse(it) }
+
+        val canDelete = uri != null && runCatching {
+            DocumentsContract.isDocumentUri(this, uri) &&
+                    contentResolver.query(
+                        uri,
+                        arrayOf(DocumentsContract.Document.COLUMN_FLAGS),
+                        null, null, null
+                    )?.use {
+                        it.moveToFirst() && it.getInt(0) and
+                                DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0
+                    } == true
+        }.getOrDefault(false)
+
+        if (uri == null || !canDelete) {
+            result.error("read_only", "This file is read-only.", null)
+            return
+        }
+
+        try {
+            if (!DocumentsContract.deleteDocument(contentResolver, uri)) {
+                throw Exception("Provider refused to delete")
+            }
+            result.success(true)
+        } catch (e: SecurityException) {
+            result.error("read_only", "This file is read-only.", null)
+        } catch (e: Exception) {
+            Log.e(TAG, "Delete failed", e)
+            result.error("delete", "Unable to delete this PDF.", null)
+        }
+    }
+
+    private fun copyToCache(uri: Uri): Map<String, String> {
+        val fileName = getFileName(uri)
+
+        val directory = File(cacheDir, "incoming_documents")
+        if (!directory.exists() && !directory.mkdirs()) {
+            throw Exception("Could not create document cache directory")
+        }
+
+        val outputFile = File.createTempFile("incoming_", ".pdf", directory)
+        val inputStream = contentResolver.openInputStream(uri)
+            ?: throw Exception("Unable to read selected document")
+
+        inputStream.use { input ->
+            outputFile.outputStream().buffered().use { input.copyTo(it) }
+        }
+
+        return mapOf(
+            "path" to outputFile.absolutePath,
+            "fileName" to fileName,
+            "mimeType" to (contentResolver.getType(uri) ?: "application/pdf"),
+            "uri" to uri.toString()
+        )
+    }
+
+    private fun deliverPendingDocuments() {
+        if (!flutterReady) return
         val channel = documentChannel ?: return
 
-        if (pendingDocuments.isEmpty()) return
-
         val documents = pendingDocuments.toList()
-
         pendingDocuments.clear()
 
         for (document in documents) {
-
-            Log.d(
-                TAG,
-                "Sending document to Flutter: ${document["fileName"]}"
-            )
-
-            channel.invokeMethod(
-                "onDocumentReceived",
-                document
-            )
+            channel.invokeMethod("onDocumentReceived", document)
         }
     }
 
     private fun getFileName(uri: Uri): String {
-
         var name = "document.pdf"
 
-        contentResolver.query(
-            uri,
-            null,
-            null,
-            null,
-            null
-        )?.use { cursor ->
-
-            val nameIndex = cursor.getColumnIndex(
-                OpenableColumns.DISPLAY_NAME
-            )
-
+        contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             if (cursor.moveToFirst() && nameIndex >= 0) {
-
-                name = cursor.getString(nameIndex)
-                    ?: "document.pdf"
-
+                name = cursor.getString(nameIndex) ?: "document.pdf"
             }
         }
 
