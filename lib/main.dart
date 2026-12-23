@@ -4,9 +4,9 @@ import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:flutter/services.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:pdfrx/pdfrx.dart';
+import 'pdf_tools.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -278,6 +278,7 @@ class _HomePageState extends State<HomePage> {
           builder: (_) => PdfReaderPage(
             filePath: path,
             fileName: fileName,
+            documentUri: document['uri'] as String?,
             onThemeChanged: widget.onThemeChanged,
           ),
         ),
@@ -302,29 +303,12 @@ class _HomePageState extends State<HomePage> {
     setState(() => _opening = true);
 
     try {
-      final pickedFile = await FilePicker.pickFile(
-        type: FileType.custom,
-        allowedExtensions: ['pdf'],
-      );
+      final document = await _documentChannel
+          .invokeMapMethod<String, dynamic>('pickPdf');
 
-      if (!mounted || pickedFile == null) return;
+      if (!mounted || document == null) return;
 
-      final path = pickedFile.path;
-
-      if (path == null || path.isEmpty) {
-        _showMessage('Could not access this PDF file.');
-        return;
-      }
-
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => PdfReaderPage(
-            filePath: path,
-            fileName: pickedFile.name,
-            onThemeChanged: widget.onThemeChanged,
-          ),
-        ),
-      );
+      await _openIncomingDocument(document);
     } catch (error) {
       debugPrint('DOCVIEWER: File picker error: $error');
 
@@ -641,17 +625,202 @@ class _FeatureRow extends StatelessWidget {
 // 4. PDF READER PAGE
 // --------------------------------------------------
 
-class PdfReaderPage extends StatelessWidget {
+class PdfReaderPage extends StatefulWidget {
   const PdfReaderPage({
     required this.filePath,
     required this.fileName,
+    required this.documentUri,
     required this.onThemeChanged,
     super.key,
   });
 
   final String filePath;
   final String fileName;
+  final String? documentUri;
   final ValueChanged<bool> onThemeChanged;
+
+  @override
+  State<PdfReaderPage> createState() => _PdfReaderPageState();
+}
+
+class _PdfReaderPageState extends State<PdfReaderPage> {
+  static const MethodChannel _channel =
+  MethodChannel('com.docviewer.docviewer/document');
+
+  late String fileName = widget.fileName;
+  late String? documentUri = widget.documentUri;
+
+  String get filePath => widget.filePath;
+
+  final _viewerController = PdfViewerController();
+  late final PdfTextSearcher _searcher = PdfTextSearcher(_viewerController)
+    ..addListener(_onSearchChanged);
+  bool _showSearch = false;
+
+  void _onSearchChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _closeSearch() {
+    _searcher.resetTextSearch();
+    setState(() => _showSearch = false);
+  }
+
+  @override
+  void dispose() {
+    _searcher.removeListener(_onSearchChanged);
+    _searcher.dispose();
+    super.dispose();
+  }
+
+  // Renames the original file on the phone.
+  Future<void> _renamePdf(BuildContext context) async {
+    var input = fileName.replaceFirst(
+      RegExp(r'\.pdf$', caseSensitive: false),
+      '',
+    );
+
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Rename PDF'),
+        content: TextFormField(
+          initialValue: input,
+          autofocus: true,
+          decoration: const InputDecoration(suffixText: '.pdf'),
+          onChanged: (value) => input = value,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, input.trim()),
+            child: const Text('Rename'),
+          ),
+        ],
+      ),
+    );
+
+    if (newName == null || !context.mounted) return;
+
+    if (newName.isEmpty || newName.contains('/')) {
+      _showError(context, 'Enter a valid file name.');
+      return;
+    }
+
+    try {
+      final renamed = await _channel.invokeMapMethod<String, dynamic>(
+        'renameDocument',
+        {'uri': documentUri, 'newName': '$newName.pdf'},
+      );
+
+      if (!mounted || renamed == null) return;
+
+      setState(() {
+        fileName = renamed['fileName'] as String;
+        documentUri = renamed['uri'] as String;
+      });
+      if (context.mounted) _showError(context, 'Renamed to $fileName');
+    } on PlatformException catch (error) {
+      debugPrint('DOCVIEWER: Rename error: $error');
+      if (error.code == 'read_only') {
+        if (context.mounted) await _saveCopy(context, '$newName.pdf');
+      } else if (context.mounted) {
+        _showError(context, error.message ?? 'Unable to rename this PDF.');
+      }
+    }
+  }
+
+  // Read-only files (WhatsApp etc.) can only be saved as a renamed copy.
+  Future<void> _saveCopy(BuildContext context, String newName) async {
+    final save = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('File is read-only'),
+        content: Text(
+          'The app that opened this file does not allow renaming it. '
+              'Save a copy as "$newName" instead? The original stays unchanged.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Save copy'),
+          ),
+        ],
+      ),
+    );
+
+    if (save != true) return;
+
+    try {
+      final saved = await _channel.invokeMapMethod<String, dynamic>(
+        'saveCopy',
+        {'path': filePath, 'newName': newName},
+      );
+
+      if (!mounted || saved == null) return;
+
+      setState(() {
+        fileName = saved['fileName'] as String;
+        documentUri = saved['uri'] as String;
+      });
+      if (context.mounted) _showError(context, 'Saved as $fileName');
+    } on PlatformException catch (error) {
+      debugPrint('DOCVIEWER: Save copy error: $error');
+      if (context.mounted) _showError(context, 'Unable to save a copy.');
+    }
+  }
+
+  // Permanently deletes the file from the phone, after confirmation.
+  Future<void> _deletePdf(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete PDF?'),
+        content: Text('"$fileName" will be permanently deleted.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !context.mounted) return;
+
+    try {
+      await _channel.invokeMethod('deleteDocument', {'uri': documentUri});
+
+      if (!context.mounted) return;
+
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.of(context).pop();
+      messenger.showSnackBar(
+        SnackBar(content: Text('Deleted $fileName')),
+      );
+    } on PlatformException catch (error) {
+      debugPrint('DOCVIEWER: Delete error: $error');
+      if (!context.mounted) return;
+
+      _showError(
+        context,
+        error.code == 'read_only'
+            ? 'This file is read-only here. Open it with Browse PDF files to delete it.'
+            : 'Unable to delete this PDF.',
+      );
+    }
+  }
 
   // Opens Android's share sheet with the current PDF.
   Future<void> _sharePdf(BuildContext context) async {
@@ -706,11 +875,20 @@ class PdfReaderPage extends StatelessWidget {
             fontWeight: FontWeight.w700,
           ),
         ),
+        bottom: _showSearch
+            ? PdfSearchBar(searcher: _searcher, onClose: _closeSearch)
+            : null,
         actions: [
           PopupMenuButton<String>(
             tooltip: 'More options',
             icon: const Icon(Icons.more_vert_rounded),
             onSelected: (value) {
+              if (value == 'search') setState(() => _showSearch = true);
+              if (value == 'page') {
+                showGoToPageDialog(context, _viewerController);
+              }
+              if (value == 'rename') _renamePdf(context);
+              if (value == 'delete') _deletePdf(context);
               if (value == 'share') _sharePdf(context);
               if (value == 'print') _printPdf(context);
             },
@@ -718,6 +896,36 @@ class PdfReaderPage extends StatelessWidget {
               var darkMode = Theme.of(context).brightness == Brightness.dark;
 
               return [
+                const PopupMenuItem<String>(
+                  value: 'search',
+                  child: Row(
+                    children: [
+                      Icon(Icons.search_rounded),
+                      SizedBox(width: 12),
+                      Text('Search'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem<String>(
+                  value: 'page',
+                  child: Row(
+                    children: [
+                      Icon(Icons.find_in_page_rounded),
+                      SizedBox(width: 12),
+                      Text('Go to page'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem<String>(
+                  value: 'rename',
+                  child: Row(
+                    children: [
+                      Icon(Icons.edit_rounded),
+                      SizedBox(width: 12),
+                      Text('Rename'),
+                    ],
+                  ),
+                ),
                 const PopupMenuItem<String>(
                   value: 'share',
                   child: Row(
@@ -738,6 +946,16 @@ class PdfReaderPage extends StatelessWidget {
                     ],
                   ),
                 ),
+                const PopupMenuItem<String>(
+                  value: 'delete',
+                  child: Row(
+                    children: [
+                      Icon(Icons.delete_outline_rounded),
+                      SizedBox(width: 12),
+                      Text('Delete'),
+                    ],
+                  ),
+                ),
                 const PopupMenuDivider(),
                 PopupMenuItem<String>(
                   enabled: false,
@@ -751,7 +969,7 @@ class PdfReaderPage extends StatelessWidget {
                           Switch.adaptive(
                             value: darkMode,
                             onChanged: (value) {
-                              onThemeChanged(value);
+                              widget.onThemeChanged(value);
                               setMenuState(() => darkMode = value);
                             },
                           ),
@@ -772,8 +990,10 @@ class PdfReaderPage extends StatelessWidget {
       ),
       body: PdfViewer.file(
         filePath,
-        params: const PdfViewerParams(
-          pageDropShadow: BoxShadow(
+        controller: _viewerController,
+        params: PdfViewerParams(
+          pagePaintCallbacks: [_searcher.pageTextMatchPaintCallback],
+          pageDropShadow: const BoxShadow(
             color: Color(0x26000000),
             blurRadius: 8,
             offset: Offset(0, 2),
