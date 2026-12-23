@@ -63,10 +63,14 @@ class MainActivity : FlutterActivity() {
                 )
                 "readOffice" -> {
                     val path = call.argument<String>("path")!!
+                    val password = call.argument<String>("password")
                     Thread {
                         try {
-                            val content = OfficeReader.read(path)
+                            val content = OfficeReader.read(path, password)
                             runOnUiThread { result.success(content) }
+                        } catch (e: PasswordException) {
+                            val code = if (e.wrong) "wrong_password" else "password_required"
+                            runOnUiThread { result.error(code, e.message, null) }
                         } catch (e: Throwable) {
                             Log.e(TAG, "Unable to read file", e)
                             runOnUiThread { result.error("read", e.message, null) }

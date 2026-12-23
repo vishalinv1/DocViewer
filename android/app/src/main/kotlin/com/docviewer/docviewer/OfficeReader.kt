@@ -1,6 +1,9 @@
 package com.docviewer.docviewer
 
 import android.util.Xml
+import org.apache.poi.EncryptedDocumentException
+import org.apache.poi.hssf.record.crypto.Biff8EncryptionKey
+import org.apache.poi.hslf.usermodel.HSLFSlideShowImpl
 import org.apache.poi.hssf.usermodel.HSSFWorkbook
 import org.apache.poi.hwpf.HWPFDocument
 import org.apache.poi.hwpf.extractor.WordExtractor
@@ -8,6 +11,7 @@ import org.apache.poi.poifs.filesystem.POIFSFileSystem
 import org.apache.poi.ss.usermodel.CellType
 import org.apache.poi.ss.usermodel.DataFormatter
 import org.xmlpull.v1.XmlPullParser
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -20,7 +24,34 @@ object OfficeReader {
 
     private const val MAX_ROWS = 5000
 
-    fun read(path: String): Map<String, Any> = when (File(path).extension.lowercase()) {
+    fun read(path: String, password: String?): Map<String, Any> {
+        val file = File(path)
+        val extension = file.extension.lowercase()
+
+        // Newer formats are unlocked into a temporary copy first.
+        if (extension in listOf("docx", "xlsx", "xlsm", "pptx") && OfficeCrypto.isLocked(file)) {
+            if (password == null) throw PasswordException(false)
+            val unlocked = File.createTempFile("unlocked_", ".$extension", file.parentFile)
+            try {
+                OfficeCrypto.decrypt(file, password, unlocked)
+                return content(unlocked.path)
+            } finally {
+                unlocked.delete()
+            }
+        }
+
+        // Old .doc and .xls files are unlocked by the library itself.
+        Biff8EncryptionKey.setCurrentUserPassword(password)
+        try {
+            return content(path)
+        } catch (e: EncryptedDocumentException) {
+            throw PasswordException(password != null)
+        } finally {
+            Biff8EncryptionKey.setCurrentUserPassword(null)
+        }
+    }
+
+    private fun content(path: String): Map<String, Any> = when (File(path).extension.lowercase()) {
         "docx" -> ZipFile(path).use { mapOf("paragraphs" to docx(it)) }
         "doc" -> mapOf("paragraphs" to doc(path))
         "xlsx", "xlsm" -> ZipFile(path).use { mapOf("sheets" to xlsx(it)) }
@@ -130,7 +161,18 @@ object OfficeReader {
     private fun ppt(path: String): List<String> {
         val data = File(path).inputStream().use { input ->
             POIFSFileSystem(input).use { fs ->
-                fs.createDocumentInputStream("PowerPoint Document").use { it.readBytes() }
+                val user = fs.createDocumentInputStream("Current User").use { it.readBytes() }
+                // This marker means the presentation is encrypted.
+                if (user.size > 15 && user[12] == 0xDF.toByte() && user[13] == 0xC4.toByte()) {
+                    // The library decrypts each record with the password set in read().
+                    val plain = ByteArrayOutputStream()
+                    HSLFSlideShowImpl(fs).use { show ->
+                        show.records.forEach { it.writeOut(plain) }
+                    }
+                    plain.toByteArray()
+                } else {
+                    fs.createDocumentInputStream("PowerPoint Document").use { it.readBytes() }
+                }
             }
         }
 
