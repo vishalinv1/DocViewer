@@ -29,7 +29,9 @@ class RecycleBin {
 
     await for (final item in root.list()) {
       if (item is Directory) {
-        files.addAll(await item.list().where((e) => e is File).cast<File>().toList());
+        files.addAll(
+          await item.list().where((e) => e is File).cast<File>().toList(),
+        );
       }
     }
     return files..sort((a, b) => b.parent.path.compareTo(a.parent.path));
@@ -47,6 +49,64 @@ class _RecycleBinPageState extends State<RecycleBinPage> {
   static const _channel = MethodChannel('com.docviewer.docviewer/document');
 
   List<File>? _files;
+
+  void _showStorageInfo() {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        titlePadding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
+        contentPadding: const EdgeInsets.fromLTRB(24, 8, 24, 12),
+        actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+
+        title: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: const Color(0x147C3AED),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: const Icon(
+                Icons.info_outline_rounded,
+                color: Color(0xFF7C3AED),
+                size: 24,
+              ),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Text(
+                'Important information',
+                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+
+        content: const Text(
+          'Files in the Recycle Bin are stored on your device.\n\n'
+          'If you uninstall DocViewer or clear its app data, '
+          'these files will be permanently deleted and cannot be recovered.',
+          style: TextStyle(fontSize: 15, height: 1.5),
+        ),
+
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            style: TextButton.styleFrom(
+              foregroundColor: const Color(0xFF6D45D8),
+              textStyle: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            child: const Text('Got it'),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -316,6 +376,13 @@ class _RecycleBinPageState extends State<RecycleBinPage> {
                 foregroundColor: Theme.of(context).colorScheme.error,
               ),
             ),
+
+          IconButton(
+            onPressed: _showStorageInfo,
+            icon: const Icon(Icons.info_outline_rounded),
+            tooltip: 'Information',
+          ),
+
           const SizedBox(width: 8),
         ],
       ),
@@ -325,9 +392,9 @@ class _RecycleBinPageState extends State<RecycleBinPage> {
             : files.isEmpty
             ? _emptyState()
             : ListView(
-          padding: const EdgeInsets.all(16),
-          children: [_summary(files), ...files.map(_fileCard)],
-        ),
+                padding: const EdgeInsets.all(16),
+                children: [_summary(files), ...files.map(_fileCard)],
+              ),
       ),
     );
   }

@@ -1,11 +1,13 @@
 import 'dart:io';
 
-import 'package:package_info_plus/package_info_plus.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
-import 'pdf_tools.dart';
-import 'recycle_bin.dart';
+import 'package:flutter/services.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'pdf_tools.dart';
+import 'recent_files.dart';
+import 'recycle_bin.dart';
 
 void main() {
   debugPrint("DOCVIEWER_DART: MAIN STARTED");
@@ -26,6 +28,7 @@ class DocViewerApp extends StatefulWidget {
 
 class _DocViewerAppState extends State<DocViewerApp> {
   static const String _themePreferenceKey = 'is_dark_mode';
+
   bool _isDarkMode = false;
 
   @override
@@ -71,22 +74,17 @@ class _DocViewerAppState extends State<DocViewerApp> {
         backgroundColor: isDark
             ? const Color(0xFF0F1220)
             : const Color(0xFFF4F4FB),
-        foregroundColor:
-        isDark ? Colors.white : const Color(0xFF17213B),
+        foregroundColor: isDark ? Colors.white : const Color(0xFF17213B),
         surfaceTintColor: Colors.transparent,
         centerTitle: false,
       ),
       cardTheme: CardThemeData(
         elevation: 0,
-        color: isDark
-            ? const Color(0xFF1A1E31)
-            : Colors.white,
+        color: isDark ? const Color(0xFF1A1E31) : Colors.white,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(22),
           side: BorderSide(
-            color: isDark
-                ? const Color(0xFF2C3150)
-                : const Color(0xFFE4E3F3),
+            color: isDark ? const Color(0xFF2C3150) : const Color(0xFFE4E3F3),
           ),
         ),
       ),
@@ -101,10 +99,7 @@ class _DocViewerAppState extends State<DocViewerApp> {
       theme: _buildTheme(Brightness.light),
       darkTheme: _buildTheme(Brightness.dark),
       themeMode: _isDarkMode ? ThemeMode.dark : ThemeMode.light,
-      home: HomePage(
-        isDarkMode: _isDarkMode,
-        onThemeChanged: _setDarkMode,
-      ),
+      home: HomePage(isDarkMode: _isDarkMode, onThemeChanged: _setDarkMode),
     );
   }
 }
@@ -128,18 +123,20 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  static const MethodChannel _documentChannel =
-  MethodChannel('com.docviewer.docviewer/document');
+  static const MethodChannel _documentChannel = MethodChannel(
+    'com.docviewer.docviewer/document',
+  );
 
   bool _opening = false;
 
-  // App version from pubspec.yaml.
   late final Future<PackageInfo> _packageInfo = PackageInfo.fromPlatform();
 
-  // Incoming document queue.
   final List<Map<String, dynamic>> _incomingDocuments = [];
 
   bool _processingIncomingDocuments = false;
+
+  List<RecentFile> _recentFiles = [];
+  bool _loadingRecentFiles = true;
 
   @override
   void initState() {
@@ -149,10 +146,108 @@ class _HomePageState extends State<HomePage> {
 
     _documentChannel.setMethodCallHandler(_handleNativeCall);
 
+    _loadRecentFiles();
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
       debugPrint("DOCVIEWER_DART: POST FRAME CALLBACK");
       _getInitialDocuments();
     });
+  }
+
+  // --------------------------------------------------
+  // RECENT FILES
+  // --------------------------------------------------
+
+  Future<void> _loadRecentFiles() async {
+    try {
+      final files = await RecentFiles.getAll();
+
+      if (!mounted) return;
+
+      setState(() {
+        _recentFiles = files.take(5).toList();
+        _loadingRecentFiles = false;
+      });
+    } catch (error) {
+      debugPrint('DOCVIEWER: Recent files error: $error');
+
+      if (mounted) {
+        setState(() {
+          _loadingRecentFiles = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _removeRecentFile(RecentFile file) async {
+    try {
+      await RecentFiles.remove(file.id);
+      await _loadRecentFiles();
+
+      if (mounted) {
+        _showMessage('Removed from Recent Files.');
+      }
+    } catch (error) {
+      debugPrint('DOCVIEWER: Remove recent error: $error');
+
+      if (mounted) {
+        _showMessage('Unable to remove this recent file.');
+      }
+    }
+  }
+
+  Future<void> _openRecentFile(RecentFile recent) async {
+    if (_opening) return;
+
+    final file = File(recent.path);
+
+    if (!await file.exists()) {
+      await RecentFiles.remove(recent.id);
+      await _loadRecentFiles();
+
+      if (mounted) {
+        _showMessage('This document is no longer available.');
+      }
+      return;
+    }
+
+    await RecentFiles.touch(recent.id);
+    await _loadRecentFiles();
+
+    if (!mounted) return;
+
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => PdfReaderPage(
+            filePath: recent.path,
+            fileName: recent.fileName,
+            documentUri: recent.documentUri,
+            recentFileId: recent.id,
+            onThemeChanged: widget.onThemeChanged,
+          ),
+        ),
+      );
+
+      await _loadRecentFiles();
+    } catch (error, stackTrace) {
+      debugPrint('DOCVIEWER: Recent file opening error: $error');
+      debugPrintStack(stackTrace: stackTrace);
+
+      if (mounted) {
+        _showMessage('Unable to open this document.');
+      }
+    }
+  }
+
+  Future<void> _showAllRecentFiles() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => RecentFilesPage(onOpen: _openRecentFile),
+      ),
+    );
+
+    await _loadRecentFiles();
   }
 
   // --------------------------------------------------
@@ -164,8 +259,7 @@ class _HomePageState extends State<HomePage> {
     debugPrint('DOCVIEWER: Arguments: ${call.arguments}');
 
     if (call.method == 'onDocumentReceived') {
-      final document =
-      Map<String, dynamic>.from(call.arguments as Map);
+      final document = Map<String, dynamic>.from(call.arguments as Map);
 
       _enqueueIncomingDocument(document);
     }
@@ -173,14 +267,11 @@ class _HomePageState extends State<HomePage> {
     return null;
   }
 
-  // Get documents received before Flutter was ready.
-
   Future<void> _getInitialDocuments() async {
     try {
       debugPrint("DOCVIEWER_DART: REQUESTING PENDING DOCUMENTS");
 
-      final documents =
-      await _documentChannel.invokeMethod<List<dynamic>>(
+      final documents = await _documentChannel.invokeMethod<List<dynamic>>(
         'getPendingDocuments',
       );
 
@@ -197,9 +288,7 @@ class _HomePageState extends State<HomePage> {
         debugPrint("DOCVIEWER_DART: RECEIVED DOCUMENT: $item");
 
         if (item is Map) {
-          _enqueueIncomingDocument(
-            Map<String, dynamic>.from(item),
-          );
+          _enqueueIncomingDocument(Map<String, dynamic>.from(item));
         }
       }
     } catch (error, stackTrace) {
@@ -208,18 +297,15 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  // Add each incoming document to the queue.
-  void _enqueueIncomingDocument(
-      Map<String, dynamic> document,
-      ) {
+  void _enqueueIncomingDocument(Map<String, dynamic> document) {
     if (!mounted) return;
+
     debugPrint("DOCVIEWER_DART: DOCUMENT ADDED TO QUEUE: $document");
 
     _incomingDocuments.add(document);
     _processIncomingDocuments();
   }
 
-  // Process documents one by one.
   Future<void> _processIncomingDocuments() async {
     if (_processingIncomingDocuments || !mounted) return;
 
@@ -228,7 +314,6 @@ class _HomePageState extends State<HomePage> {
     try {
       while (_incomingDocuments.isNotEmpty && mounted) {
         final document = _incomingDocuments.removeAt(0);
-
         await _openIncomingDocument(document);
       }
     } finally {
@@ -244,17 +329,15 @@ class _HomePageState extends State<HomePage> {
   // OPEN INCOMING DOCUMENT
   // --------------------------------------------------
 
-  Future<void> _openIncomingDocument(
-      Map<String, dynamic> document,
-      ) async {
+  Future<void> _openIncomingDocument(Map<String, dynamic> document) async {
     if (!mounted) return;
 
     final path = document['path'] as String?;
-    final fileName =
-        document['fileName'] as String? ?? 'document.pdf';
+    final fileName = document['fileName'] as String? ?? 'document.pdf';
+    final documentUri = document['uri'] as String?;
 
     if (path == null || path.isEmpty) {
-      _showMessage('Received PDF has an invalid file path.');
+      _showMessage('Received document has an invalid file path.');
       return;
     }
 
@@ -262,37 +345,47 @@ class _HomePageState extends State<HomePage> {
       final file = File(path);
 
       if (!await file.exists()) {
-        _showMessage('Received PDF file could not be found.');
+        _showMessage('Received document could not be found.');
         return;
       }
 
       debugPrint('DOCVIEWER: Opening $fileName');
       debugPrint('DOCVIEWER: File path = $path');
 
+      // Save a persistent private copy before opening the reader.
+      final recent = await RecentFiles.addOrUpdate(
+        sourcePath: path,
+        fileName: fileName,
+        documentUri: documentUri,
+      );
+
       if (!mounted) return;
 
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => PdfReaderPage(
-            filePath: path,
-            fileName: fileName,
-            documentUri: document['uri'] as String?,
+            filePath: recent.path,
+            fileName: recent.fileName,
+            documentUri: recent.documentUri,
+            recentFileId: recent.id,
             onThemeChanged: widget.onThemeChanged,
           ),
         ),
       );
+
+      await _loadRecentFiles();
     } catch (error, stackTrace) {
-      debugPrint('DOCVIEWER: PDF opening error: $error');
+      debugPrint('DOCVIEWER: Document opening error: $error');
       debugPrintStack(stackTrace: stackTrace);
 
       if (mounted) {
-        _showMessage('Unable to open the received PDF.');
+        _showMessage('Unable to open the received document.');
       }
     }
   }
 
   // --------------------------------------------------
-  // PICK PDF
+  // PICK FILE
   // --------------------------------------------------
 
   Future<void> _pickPdf() async {
@@ -301,8 +394,9 @@ class _HomePageState extends State<HomePage> {
     setState(() => _opening = true);
 
     try {
-      final document = await _documentChannel
-          .invokeMapMethod<String, dynamic>('pickPdf');
+      final document = await _documentChannel.invokeMapMethod<String, dynamic>(
+        'pickPdf',
+      );
 
       if (!mounted || document == null) return;
 
@@ -311,9 +405,7 @@ class _HomePageState extends State<HomePage> {
       debugPrint('DOCVIEWER: File picker error: $error');
 
       if (mounted) {
-        _showMessage(
-          'Unable to open. Choose a supported file.',
-        );
+        _showMessage('Unable to open. Choose a supported file.');
       }
     } finally {
       if (mounted) {
@@ -323,15 +415,13 @@ class _HomePageState extends State<HomePage> {
   }
 
   // --------------------------------------------------
-  // SNACKBAR MESSAGE
+  // SNACKBAR
   // --------------------------------------------------
 
   void _showMessage(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(content: Text(message)),
-      );
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   // --------------------------------------------------
@@ -370,7 +460,10 @@ class _HomePageState extends State<HomePage> {
               borderRadius: BorderRadius.circular(18),
             ),
             onSelected: (value) {
-              if (value == 'theme') widget.onThemeChanged(!widget.isDarkMode);
+              if (value == 'theme') {
+                widget.onThemeChanged(!widget.isDarkMode);
+              }
+
               if (value == 'bin') {
                 Navigator.of(context).push(
                   MaterialPageRoute<void>(
@@ -378,7 +471,10 @@ class _HomePageState extends State<HomePage> {
                   ),
                 );
               }
-              if (value == 'rate') rateApp(context);
+
+              if (value == 'rate') {
+                rateApp(context);
+              }
             },
             itemBuilder: (context) => [
               PopupMenuItem<String>(
@@ -388,7 +484,6 @@ class _HomePageState extends State<HomePage> {
                     Icon(Icons.dark_mode_rounded, color: colors.primary),
                     const SizedBox(width: 14),
                     const Expanded(child: Text('Dark mode')),
-                    // Tapping anywhere on the row changes the theme.
                     IgnorePointer(
                       child: Transform.scale(
                         scale: 0.8,
@@ -411,7 +506,6 @@ class _HomePageState extends State<HomePage> {
                   ],
                 ),
               ),
-              // Rate app always stays last.
               const PopupMenuDivider(),
               PopupMenuItem<String>(
                 value: 'rate',
@@ -428,6 +522,7 @@ class _HomePageState extends State<HomePage> {
           const SizedBox(width: 8),
         ],
       ),
+
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
@@ -439,30 +534,28 @@ class _HomePageState extends State<HomePage> {
               return Text(
                 version == null ? '' : 'Version $version',
                 textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: colors.onSurfaceVariant,
-                ),
+                style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
               );
             },
           ),
         ),
       ),
+
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
           children: [
-            // Main card with the Browse button.
+            // BROWSE CARD
             Container(
-              padding: const EdgeInsets.all(24),
+              padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
                 gradient: _brandGradient,
-                borderRadius: BorderRadius.circular(28),
+                borderRadius: BorderRadius.circular(25),
                 boxShadow: const [
                   BoxShadow(
                     color: Color(0x405B4BDB),
-                    blurRadius: 24,
-                    offset: Offset(0, 10),
+                    blurRadius: 22,
+                    offset: Offset(0, 8),
                   ),
                 ],
               ),
@@ -473,128 +566,375 @@ class _HomePageState extends State<HomePage> {
                     'All your documents,\none simple app.',
                     style: TextStyle(
                       color: Colors.white,
-                      fontSize: 27,
+                      fontSize: 24,
                       height: 1.2,
                       fontWeight: FontWeight.w800,
-                      letterSpacing: -0.6,
+                      letterSpacing: -0.5,
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
                   const Text(
                     'Open files from your phone, downloads or cloud storage.',
-                    style: TextStyle(color: Color(0xE6FFFFFF), height: 1.45),
+                    style: TextStyle(
+                      color: Color(0xE6FFFFFF),
+                      height: 1.4,
+                      fontSize: 13,
+                    ),
                   ),
-                  const SizedBox(height: 22),
+                  const SizedBox(height: 16),
                   FilledButton.icon(
                     onPressed: _opening ? null : _pickPdf,
                     icon: const Icon(Icons.folder_open_rounded),
                     label: Text(_opening ? 'Opening...' : 'Browse files'),
                     style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(54),
+                      minimumSize: const Size.fromHeight(48),
                       backgroundColor: Colors.white,
                       foregroundColor: const Color(0xFF3F32B5),
                       textStyle: const TextStyle(
-                        fontSize: 15,
+                        fontSize: 14,
                         fontWeight: FontWeight.w800,
                       ),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
+                        borderRadius: BorderRadius.circular(15),
                       ),
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 26),
-            const _SectionTitle('SUPPORTED FILES'),
-            LayoutBuilder(
-              builder: (context, box) {
-                final width = (box.maxWidth - 20) / 3;
 
-                return Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  alignment: WrapAlignment.center,
-                  children: [
-                    for (final type in const [
-                      ('PDF', Icons.picture_as_pdf_rounded, Color(0xFFE5484D)),
-                      ('Word', Icons.description_rounded, Color(0xFF2F6FE4)),
-                      ('Excel', Icons.table_chart_rounded, Color(0xFF1F9D57)),
-                      ('Slides', Icons.slideshow_rounded, Color(0xFFE8710A)),
-                      ('CSV', Icons.grid_on_rounded, Color(0xFF0E9AA7)),
-                    ])
-                      SizedBox(
-                        width: width,
-                        child: Card(
-                          margin: EdgeInsets.zero,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            child: Column(
-                              children: [
-                                CircleAvatar(
-                                  backgroundColor:
-                                  type.$3.withValues(alpha: 0.14),
-                                  child: Icon(type.$2, color: type.$3),
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  type.$1,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: colors.onSurface,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                );
-              },
-            ),
-            const SizedBox(height: 26),
-            const _SectionTitle('WHAT YOU CAN DO'),
-            const Card(
-              margin: EdgeInsets.zero,
-              child: Padding(
-                padding: EdgeInsets.all(16),
-                child: Column(
-                  children: [
-                    _FeatureRow(
-                      icon: Icons.volume_up_rounded,
-                      title: 'Listen to your files',
-                      subtitle: 'Read aloud with speeds up to 2x.',
-                    ),
-                    SizedBox(height: 14),
-                    _FeatureRow(
-                      icon: Icons.search_rounded,
-                      title: 'Find things fast',
-                      subtitle: 'Search inside PDFs and documents.',
-                    ),
-                    SizedBox(height: 14),
-                    _FeatureRow(
-                      icon: Icons.edit_note_rounded,
-                      title: 'Manage your files',
-                      subtitle: 'Share, rename or delete.',
-                    ),
-                    SizedBox(height: 14),
-                    _FeatureRow(
-                      icon: Icons.lock_outline_rounded,
-                      title: 'Your files stay on your device',
-                      subtitle: 'DocViewer does not upload your files.',
-                    ),
-                  ],
+            const SizedBox(height: 22),
+
+            // SUPPORTED FILES
+            const _SectionTitle('SUPPORTED FILES'),
+            _supportedFilesRow(),
+
+            const SizedBox(height: 24),
+
+            // RECENT FILES
+            Row(
+              children: [
+                const Expanded(child: _SectionTitle('RECENT FILES')),
+                TextButton(
+                  onPressed: _showAllRecentFiles,
+                  child: const Text('See all'),
                 ),
-              ),
+              ],
+            ),
+
+            const SizedBox(height: 4),
+
+            if (_loadingRecentFiles)
+              const Padding(
+                padding: EdgeInsets.all(22),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_recentFiles.isEmpty)
+              _emptyRecentFiles()
+            else
+              ..._recentFiles.map((file) => _recentFileCard(file)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _supportedFilesRow() {
+    const types = [
+      ('PDF', Icons.picture_as_pdf_rounded, Color(0xFFE5484D)),
+      ('Word', Icons.description_rounded, Color(0xFF2F6FE4)),
+      ('Excel', Icons.table_chart_rounded, Color(0xFF1F9D57)),
+      ('Slides', Icons.slideshow_rounded, Color(0xFFE8710A)),
+      ('CSV', Icons.grid_on_rounded, Color(0xFF0E9AA7)),
+    ];
+
+    return Row(
+      children: [
+        for (final type in types)
+          Expanded(
+            child: Column(
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: type.$3.withValues(alpha: 0.13),
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: Icon(type.$2, color: type.$3, size: 22),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  type.$1,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _emptyRecentFiles() {
+    final colors = Theme.of(context).colorScheme;
+
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
+        child: Column(
+          children: [
+            Icon(
+              Icons.history_rounded,
+              size: 34,
+              color: colors.onSurfaceVariant,
+            ),
+            const SizedBox(height: 9),
+            const Text(
+              'No recent files yet',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Documents you open will appear here.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
             ),
           ],
         ),
       ),
     );
   }
+
+  Widget _recentFileCard(RecentFile file) {
+    final style = _fileStyle(file.fileName);
+    final colors = Theme.of(context).colorScheme;
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 9),
+      child: ListTile(
+        contentPadding: const EdgeInsets.only(
+          left: 13,
+          right: 4,
+          top: 2,
+          bottom: 2,
+        ),
+        leading: Container(
+          width: 43,
+          height: 43,
+          decoration: BoxDecoration(
+            color: style.$3.withValues(alpha: 0.13),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(style.$2, color: style.$3),
+        ),
+        title: Text(
+          file.fileName,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+        ),
+        subtitle: Text(
+          _formatRecentDate(file.lastOpened),
+          style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant),
+        ),
+        onTap: () => _openRecentFile(file),
+        trailing: IconButton(
+          tooltip: 'Remove from recent files',
+          icon: Icon(
+            Icons.close_rounded,
+            size: 19,
+            color: colors.onSurfaceVariant,
+          ),
+          onPressed: () => _removeRecentFile(file),
+        ),
+      ),
+    );
+  }
 }
+
+// --------------------------------------------------
+// 3. RECENT FILES PAGE
+// --------------------------------------------------
+
+class RecentFilesPage extends StatefulWidget {
+  const RecentFilesPage({super.key, required this.onOpen});
+
+  final Future<void> Function(RecentFile file) onOpen;
+
+  @override
+  State<RecentFilesPage> createState() => _RecentFilesPageState();
+}
+
+class _RecentFilesPageState extends State<RecentFilesPage> {
+  List<RecentFile> _files = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadFiles();
+  }
+
+  Future<void> _loadFiles() async {
+    final files = await RecentFiles.getAll();
+
+    if (!mounted) return;
+
+    setState(() {
+      _files = files;
+      _loading = false;
+    });
+  }
+
+  Future<void> _removeFile(RecentFile file) async {
+    await RecentFiles.remove(file.id);
+    await _loadFiles();
+  }
+
+  Future<void> _clearAll() async {
+    if (_files.isEmpty) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Clear recent files?'),
+        content: const Text(
+          'This removes all entries and their private copies from Recent Files. '
+          'Your original documents will not be deleted.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Clear all'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    await RecentFiles.clearAll();
+    await _loadFiles();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'Recent Files',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+        actions: [
+          if (_files.isNotEmpty)
+            TextButton(onPressed: _clearAll, child: const Text('Clear all')),
+          const SizedBox(width: 8),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _files.isEmpty
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(30),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.history_rounded,
+                      size: 55,
+                      color: colors.onSurfaceVariant,
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      'No recent files',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Your recently opened documents will appear here.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: colors.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : ListView.separated(
+              padding: const EdgeInsets.all(16),
+              itemCount: _files.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 3),
+              itemBuilder: (context, index) {
+                final file = _files[index];
+                final style = _fileStyle(file.fileName);
+
+                return Card(
+                  margin: EdgeInsets.zero,
+                  child: ListTile(
+                    contentPadding: const EdgeInsets.only(
+                      left: 14,
+                      right: 5,
+                      top: 3,
+                      bottom: 3,
+                    ),
+                    leading: Container(
+                      width: 45,
+                      height: 45,
+                      decoration: BoxDecoration(
+                        color: style.$3.withValues(alpha: 0.13),
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                      child: Icon(style.$2, color: style.$3),
+                    ),
+                    title: Text(
+                      file.fileName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    subtitle: Text(
+                      _formatRecentDate(file.lastOpened),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                    onTap: () async {
+                      await widget.onOpen(file);
+                      await _loadFiles();
+                    },
+                    trailing: IconButton(
+                      tooltip: 'Remove from recent files',
+                      icon: const Icon(Icons.close_rounded, size: 20),
+                      onPressed: () => _removeFile(file),
+                    ),
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
+
+// --------------------------------------------------
+// 4. SHARED HELPERS
+// --------------------------------------------------
 
 const _brandGradient = LinearGradient(
   begin: Alignment.topLeft,
@@ -610,7 +950,7 @@ class _SectionTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(left: 4, bottom: 12),
+      padding: const EdgeInsets.only(left: 4, bottom: 10),
       child: Text(
         text,
         style: TextStyle(
@@ -624,64 +964,58 @@ class _SectionTitle extends StatelessWidget {
   }
 }
 
-// --------------------------------------------------
-// 3. FEATURE ROW
-// --------------------------------------------------
+(String, IconData, Color) _fileStyle(String fileName) {
+  final extension = fileName.split('.').last.toLowerCase();
 
-class _FeatureRow extends StatelessWidget {
-  const _FeatureRow({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-  });
+  switch (extension) {
+    case 'pdf':
+      return ('PDF', Icons.picture_as_pdf_rounded, const Color(0xFFE5484D));
 
-  final IconData icon;
-  final String title;
-  final String subtitle;
+    case 'doc':
+    case 'docx':
+      return ('Word', Icons.description_rounded, const Color(0xFF2F6FE4));
 
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    case 'xls':
+    case 'xlsx':
+      return ('Excel', Icons.table_chart_rounded, const Color(0xFF1F9D57));
 
-    return Row(
-      children: [
-        Container(
-          width: 45,
-          height: 45,
-          decoration: BoxDecoration(
-            color: colors.primaryContainer,
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: Icon(
-            icon,
-            color: colors.onPrimaryContainer,
-          ),
-        ),
-        const SizedBox(width: 13),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: colors.onSurface,
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                subtitle,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
+    case 'ppt':
+    case 'pptx':
+      return ('Slides', Icons.slideshow_rounded, const Color(0xFFE8710A));
+
+    case 'csv':
+      return ('CSV', Icons.grid_on_rounded, const Color(0xFF0E9AA7));
+
+    default:
+      return ('File', Icons.insert_drive_file_rounded, const Color(0xFF777777));
   }
+}
+
+String _formatRecentDate(int timestamp) {
+  if (timestamp <= 0) return 'Recently opened';
+
+  final date = DateTime.fromMillisecondsSinceEpoch(timestamp);
+  final now = DateTime.now();
+
+  final difference = now.difference(date);
+
+  if (difference.inMinutes < 1) {
+    return 'Just now';
+  }
+
+  if (difference.inHours < 1) {
+    return '${difference.inMinutes} min ago';
+  }
+
+  if (difference.inDays < 1) {
+    return '${difference.inHours} hr ago';
+  }
+
+  if (date.year == now.year &&
+      date.month == now.month &&
+      date.day == now.day - 1) {
+    return 'Yesterday';
+  }
+
+  return '${date.day}/${date.month}/${date.year}';
 }
