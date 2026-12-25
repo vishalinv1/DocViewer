@@ -26,7 +26,13 @@ class ReadAloudBar extends StatefulWidget {
     super.key,
     required this.loadText,
     required this.onClose,
+    this.onWord,
+    this.showText = true,
   });
+
+  // Position of the spoken word, counted in non-space characters.
+  final void Function(int before, int length)? onWord;
+  final bool showText;
 
   final Future<String> Function() loadText;
   final VoidCallback onClose;
@@ -85,6 +91,7 @@ class _ReadAloudBarState extends State<ReadAloudBar> {
           _wordStart = _spokenOffset + start;
           _wordEnd = _spokenOffset + end;
         });
+        _reportWord();
       });
 
       await _tts.awaitSpeakCompletion(true);
@@ -93,6 +100,23 @@ class _ReadAloudBarState extends State<ReadAloudBar> {
       debugPrint('DOCVIEWER: Read aloud error: $error');
       if (mounted) setState(() => _message = 'Unable to read aloud');
     }
+  }
+
+  int _letters(String text) => text.replaceAll(RegExp(r'\s+'), '').length;
+
+  void _reportWord() {
+    if (widget.onWord == null || _index >= _pieces.length) return;
+
+    var before = 0;
+    for (var i = 0; i < _index; i++) {
+      before += _letters(_pieces[i]);
+    }
+    final piece = _pieces[_index];
+
+    widget.onWord!(
+      before + _letters(piece.substring(0, _wordStart)),
+      _letters(piece.substring(_wordStart, _wordEnd)),
+    );
   }
 
   // Speaks from the highlighted word to the end.
@@ -144,8 +168,10 @@ class _ReadAloudBarState extends State<ReadAloudBar> {
       _index = index;
       // Start at the beginning of the word.
       _wordStart = piece.lastIndexOf(' ', inside) + 1;
-      _wordEnd = _wordStart;
+      final space = piece.indexOf(' ', _wordStart);
+      _wordEnd = space < 0 ? piece.length : space;
     });
+    _reportWord();
   }
 
   // Restarts from a new position or speed, if it was playing.
@@ -214,22 +240,27 @@ class _ReadAloudBarState extends State<ReadAloudBar> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _highlightedText(Theme.of(context).colorScheme),
+              // PDFs are highlighted on the page instead.
+              if (widget.showText || !ready)
+                _highlightedText(Theme.of(context).colorScheme),
               Slider(
                 max: ready ? _total.toDouble() : 1,
-                value: position.toDouble().clamp(0, ready ? _total.toDouble() : 1),
+                value: position.toDouble().clamp(
+                  0,
+                  ready ? _total.toDouble() : 1,
+                ),
                 onChangeStart: !ready
                     ? null
                     : (_) {
-                  _resumeAfterDrag = _playing;
-                  _pause();
-                },
+                        _resumeAfterDrag = _playing;
+                        _pause();
+                      },
                 onChanged: ready ? (value) => _moveTo(value.round()) : null,
                 onChangeEnd: !ready
                     ? null
                     : (_) {
-                  if (_resumeAfterDrag) _play();
-                },
+                        if (_resumeAfterDrag) _play();
+                      },
               ),
               Row(
                 children: [
@@ -260,10 +291,10 @@ class _ReadAloudBarState extends State<ReadAloudBar> {
                   TextButton(
                     onPressed: ready
                         ? () => _change(
-                          () => setState(
-                            () => _speed = (_speed + 1) % _speeds.length,
-                      ),
-                    )
+                            () => setState(
+                              () => _speed = (_speed + 1) % _speeds.length,
+                            ),
+                          )
                         : null,
                     child: Text('${_speeds[_speed]}x'),
                   ),
