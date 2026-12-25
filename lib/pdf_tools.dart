@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
+
 import 'csv_view.dart';
 import 'office_view.dart';
 import 'read_aloud.dart';
@@ -33,8 +34,9 @@ class PdfReaderPage extends StatefulWidget {
 }
 
 class _PdfReaderPageState extends State<PdfReaderPage> {
-  static const MethodChannel _channel =
-  MethodChannel('com.docviewer.docviewer/document');
+  static const MethodChannel _channel = MethodChannel(
+    'com.docviewer.docviewer/document',
+  );
 
   late String fileName = widget.fileName;
   late String? documentUri = widget.documentUri;
@@ -50,6 +52,64 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
   bool _reading = false;
   Map<String, dynamic>? _officeContent;
 
+  // Where each non-space character being read sits in the PDF.
+  final List<(int page, PdfRect rect)> _letterBoxes = [];
+  int _spokenPage = 0;
+  List<PdfRect> _spokenBoxes = [];
+
+  void _highlightWord(int before, int length) {
+    if (!isPdf || !_viewerController.isReady) return;
+    if (before >= _letterBoxes.length || length == 0) return;
+
+    final page = _letterBoxes[before].$1;
+    _spokenPage = page;
+    _spokenBoxes = _letterBoxes
+        .skip(before)
+        .take(length)
+        .where((letter) => letter.$1 == page)
+        .map((letter) => letter.$2)
+        .toList();
+    _viewerController.invalidate();
+
+    // Scroll so that the word stays on screen.
+    _viewerController.ensureVisible(
+      _viewerController.calcRectForRectInsidePage(
+        pageNumber: page,
+        rect: _spokenBoxes.first,
+      ),
+      margin: 40,
+    );
+  }
+
+  void _stopReading() {
+    _spokenBoxes = [];
+    if (isPdf && _viewerController.isReady) _viewerController.invalidate();
+    setState(() => _reading = false);
+  }
+
+  void _paintSpokenWord(Canvas canvas, Rect pageRect, PdfPage page) {
+    if (page.pageNumber != _spokenPage) return;
+
+    final paint = Paint()..color = const Color(0x66FFC400);
+    Rect? word;
+
+    for (final box in _spokenBoxes) {
+      final letter = box.toRectInDocument(page: page, pageRect: pageRect);
+
+      if (word == null) {
+        word = letter;
+      } else if (letter.top < word.bottom && letter.bottom > word.top) {
+        word = word.expandToInclude(letter);
+      } else {
+        // The word continues on the next line.
+        canvas.drawRect(word, paint);
+        word = letter;
+      }
+    }
+
+    if (word != null) canvas.drawRect(word.inflate(1), paint);
+  }
+
   // Collects the text of the open file for Read aloud.
   Future<String> _textToRead() async {
     if (isPdf) {
@@ -58,9 +118,18 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
 
       final text = await _viewerController.useDocument((document) async {
         final buffer = StringBuffer();
+        _letterBoxes.clear();
+        final space = RegExp(r'\s');
         for (final page in document.pages.skip(start - 1)) {
-          final pageText = await page.loadText();
-          buffer.writeln(pageText?.fullText ?? '');
+          final pageText = await page.loadStructuredText(ensureLoaded: true);
+          final content = pageText.fullText;
+          buffer.writeln(content);
+
+          for (var i = 0; i < content.length; i++) {
+            if (!space.hasMatch(content[i])) {
+              _letterBoxes.add((page.pageNumber, pageText.charRects[i]));
+            }
+          }
         }
         return buffer.toString();
       });
@@ -183,7 +252,7 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
         title: const Text('File is read-only'),
         content: Text(
           'The app that opened this file does not allow renaming it. '
-              'Save a copy as "$newName" instead? The original stays unchanged.',
+          'Save a copy as "$newName" instead? The original stays unchanged.',
         ),
         actions: [
           TextButton(
@@ -248,9 +317,7 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
 
       final messenger = ScaffoldMessenger.of(context);
       Navigator.of(context).pop();
-      messenger.showSnackBar(
-        SnackBar(content: Text('Deleted $fileName')),
-      );
+      messenger.showSnackBar(SnackBar(content: Text('Deleted $fileName')));
     } on PlatformException catch (error) {
       debugPrint('DOCVIEWER: Delete error: $error');
       if (!context.mounted) return;
@@ -274,20 +341,22 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
 
       await SharePlus.instance.share(
         ShareParams(
-          files: [XFile.fromData(bytes, mimeType: const {
-            '.pdf': 'application/pdf',
-            '.csv': 'text/csv',
-            '.doc': 'application/msword',
-            '.docx':
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            '.ppt': 'application/vnd.ms-powerpoint',
-            '.pptx':
-            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-            '.xls': 'application/vnd.ms-excel',
-            '.xlsx':
-            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            '.xlsm': 'application/vnd.ms-excel.sheet.macroEnabled.12',
-          }[_extension])],
+          files: [
+            XFile.fromData(
+              bytes,
+              mimeType: const {
+                '.pdf': 'application/pdf',
+                '.csv': 'text/csv',
+                '.doc': 'application/msword',
+                '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                '.ppt': 'application/vnd.ms-powerpoint',
+                '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+                '.xls': 'application/vnd.ms-excel',
+                '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                '.xlsm': 'application/vnd.ms-excel.sheet.macroEnabled.12',
+              }[_extension],
+            ),
+          ],
           fileNameOverrides: [name],
         ),
       );
@@ -312,9 +381,8 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
   }
 
   void _showError(BuildContext context, String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -325,32 +393,28 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
           fileName,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w700,
-          ),
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         ),
         bottom: !_showSearch
             ? null
             : !isPdf
             ? PreferredSize(
-          preferredSize: const Size.fromHeight(56),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: TextField(
-              autofocus: true,
-              decoration: InputDecoration(
-                hintText: 'Search',
-                suffixIcon: IconButton(
-                  onPressed: _closeSearch,
-                  icon: const Icon(Icons.close_rounded),
+                preferredSize: const Size.fromHeight(56),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: TextField(
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      hintText: 'Search',
+                      suffixIcon: IconButton(
+                        onPressed: _closeSearch,
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    ),
+                    onChanged: (value) => setState(() => _csvQuery = value),
+                  ),
                 ),
-              ),
-              onChanged: (value) =>
-                  setState(() => _csvQuery = value),
-            ),
-          ),
-        )
+              )
             : PdfSearchBar(searcher: _searcher, onClose: _closeSearch),
         actions: [
           PopupMenuButton<String>(
@@ -476,32 +540,43 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
         ],
       ),
       bottomNavigationBar: _reading
-          ? ReadAloudBar(
-        loadText: _textToRead,
-        onClose: () => setState(() => _reading = false),
-      )
+          ? SafeArea(
+              top: false,
+              child: ReadAloudBar(
+                loadText: _textToRead,
+                onClose: _stopReading,
+                onWord: _highlightWord,
+                showText: !isPdf,
+              ),
+            )
           : null,
-      body: isCsv
-          ? CsvView(filePath: filePath, query: _csvQuery)
-          : !isPdf
-          ? OfficeView(
-        filePath: filePath,
-        query: _csvQuery,
-        onContent: (content) => _officeContent = content,
-      )
-          : PdfViewer.file(
-        filePath,
-        controller: _viewerController,
-        passwordProvider: _askPdfPassword,
-        firstAttemptByEmptyPassword: true,
-        params: PdfViewerParams(
-          pagePaintCallbacks: [_searcher.pageTextMatchPaintCallback],
-          pageDropShadow: const BoxShadow(
-            color: Color(0x26000000),
-            blurRadius: 8,
-            offset: Offset(0, 2),
-          ),
-        ),
+      body: SafeArea(
+        top: false,
+        child: isCsv
+            ? CsvView(filePath: filePath, query: _csvQuery)
+            : !isPdf
+            ? OfficeView(
+                filePath: filePath,
+                query: _csvQuery,
+                onContent: (content) => _officeContent = content,
+              )
+            : PdfViewer.file(
+                filePath,
+                controller: _viewerController,
+                passwordProvider: _askPdfPassword,
+                firstAttemptByEmptyPassword: true,
+                params: PdfViewerParams(
+                  pagePaintCallbacks: [
+                    _searcher.pageTextMatchPaintCallback,
+                    _paintSpokenWord,
+                  ],
+                  pageDropShadow: const BoxShadow(
+                    color: Color(0x26000000),
+                    blurRadius: 8,
+                    offset: Offset(0, 2),
+                  ),
+                ),
+              ),
       ),
     );
   }
@@ -580,9 +655,9 @@ class PdfSearchBar extends StatelessWidget implements PreferredSizeWidget {
 
 // Asks for a page number and scrolls to it.
 Future<void> showGoToPageDialog(
-    BuildContext context,
-    PdfViewerController controller,
-    ) async {
+  BuildContext context,
+  PdfViewerController controller,
+) async {
   if (!controller.isReady) return;
 
   final pageCount = controller.pageCount;
