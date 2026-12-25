@@ -1,5 +1,7 @@
-import 'dart:convert';
+import 'recent_files.dart';
+
 import 'dart:io';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +10,7 @@ import 'package:pdfrx/pdfrx.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
+
 import 'csv_view.dart';
 import 'office_view.dart';
 import 'read_aloud.dart';
@@ -23,6 +26,7 @@ class PdfReaderPage extends StatefulWidget {
     required this.fileName,
     required this.documentUri,
     required this.onThemeChanged,
+    this.recentFileId,
     super.key,
   });
 
@@ -30,14 +34,16 @@ class PdfReaderPage extends StatefulWidget {
   final String fileName;
   final String? documentUri;
   final ValueChanged<bool> onThemeChanged;
+  final String? recentFileId;
 
   @override
   State<PdfReaderPage> createState() => _PdfReaderPageState();
 }
 
 class _PdfReaderPageState extends State<PdfReaderPage> {
-  static const MethodChannel _channel =
-  MethodChannel('com.docviewer.docviewer/document');
+  static const MethodChannel _channel = MethodChannel(
+    'com.docviewer.docviewer/document',
+  );
 
   late String fileName = widget.fileName;
   late String? documentUri = widget.documentUri;
@@ -234,7 +240,17 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
         fileName = renamed['fileName'] as String;
         documentUri = renamed['uri'] as String;
       });
-      if (context.mounted) _showError(context, 'Renamed to $fileName');
+      if (widget.recentFileId != null) {
+        await RecentFiles.updateDetails(
+          id: widget.recentFileId!,
+          fileName: fileName,
+          documentUri: documentUri,
+        );
+      }
+
+      if (context.mounted) {
+        _showError(context, 'Renamed to $fileName');
+      }
     } on PlatformException catch (error) {
       debugPrint('DOCVIEWER: Rename error: $error');
       if (error.code == 'read_only') {
@@ -253,7 +269,7 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
         title: const Text('File is read-only'),
         content: Text(
           'The app that opened this file does not allow renaming it. '
-              'Save a copy as "$newName" instead? The original stays unchanged.',
+          'Save a copy as "$newName" instead? The original stays unchanged.',
         ),
         actions: [
           TextButton(
@@ -282,6 +298,16 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
         fileName = saved['fileName'] as String;
         documentUri = saved['uri'] as String;
       });
+
+      if (widget.recentFileId != null) {
+        await RecentFiles.updateDetails(
+          id: widget.recentFileId!,
+          fileName: fileName,
+          documentUri: documentUri,
+        );
+      }
+      ;
+
       if (context.mounted) _showError(context, 'Saved as $fileName');
     } on PlatformException catch (error) {
       debugPrint('DOCVIEWER: Save copy error: $error');
@@ -320,6 +346,14 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
       kept = await RecycleBin.add(filePath, name);
       await _channel.invokeMethod('deleteDocument', {'uri': documentUri});
 
+      if (widget.recentFileId != null) {
+        try {
+          await RecentFiles.remove(widget.recentFileId!);
+        } catch (error) {
+          debugPrint('DOCVIEWER: Recent cleanup error: $error');
+        }
+      }
+
       if (!context.mounted) return;
 
       final messenger = ScaffoldMessenger.of(context);
@@ -352,20 +386,22 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
 
       await SharePlus.instance.share(
         ShareParams(
-          files: [XFile.fromData(bytes, mimeType: const {
-            '.pdf': 'application/pdf',
-            '.csv': 'text/csv',
-            '.doc': 'application/msword',
-            '.docx':
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            '.ppt': 'application/vnd.ms-powerpoint',
-            '.pptx':
-            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-            '.xls': 'application/vnd.ms-excel',
-            '.xlsx':
-            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            '.xlsm': 'application/vnd.ms-excel.sheet.macroEnabled.12',
-          }[_extension])],
+          files: [
+            XFile.fromData(
+              bytes,
+              mimeType: const {
+                '.pdf': 'application/pdf',
+                '.csv': 'text/csv',
+                '.doc': 'application/msword',
+                '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                '.ppt': 'application/vnd.ms-powerpoint',
+                '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+                '.xls': 'application/vnd.ms-excel',
+                '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                '.xlsm': 'application/vnd.ms-excel.sheet.macroEnabled.12',
+              }[_extension],
+            ),
+          ],
           fileNameOverrides: [name],
         ),
       );
@@ -390,9 +426,8 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
   }
 
   void _showError(BuildContext context, String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -403,32 +438,28 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
           fileName,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w700,
-          ),
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         ),
         bottom: !_showSearch
             ? null
             : !isPdf
             ? PreferredSize(
-          preferredSize: const Size.fromHeight(56),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: TextField(
-              autofocus: true,
-              decoration: InputDecoration(
-                hintText: 'Search',
-                suffixIcon: IconButton(
-                  onPressed: _closeSearch,
-                  icon: const Icon(Icons.close_rounded),
+                preferredSize: const Size.fromHeight(56),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: TextField(
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      hintText: 'Search',
+                      suffixIcon: IconButton(
+                        onPressed: _closeSearch,
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    ),
+                    onChanged: (value) => setState(() => _csvQuery = value),
+                  ),
                 ),
-              ),
-              onChanged: (value) =>
-                  setState(() => _csvQuery = value),
-            ),
-          ),
-        )
+              )
             : PdfSearchBar(searcher: _searcher, onClose: _closeSearch),
         actions: [
           PopupMenuButton<String>(
@@ -531,14 +562,14 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
       ),
       bottomNavigationBar: _reading
           ? SafeArea(
-        top: false,
-        child: ReadAloudBar(
-          loadText: _textToRead,
-          onClose: _stopReading,
-          onWord: _highlightWord,
-          showText: !isPdf,
-        ),
-      )
+              top: false,
+              child: ReadAloudBar(
+                loadText: _textToRead,
+                onClose: _stopReading,
+                onWord: _highlightWord,
+                showText: !isPdf,
+              ),
+            )
           : null,
       body: SafeArea(
         top: false,
@@ -546,27 +577,27 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
             ? CsvView(filePath: filePath, query: _csvQuery)
             : !isPdf
             ? OfficeView(
-          filePath: filePath,
-          query: _csvQuery,
-          onContent: (content) => _officeContent = content,
-        )
+                filePath: filePath,
+                query: _csvQuery,
+                onContent: (content) => _officeContent = content,
+              )
             : PdfViewer.file(
-          filePath,
-          controller: _viewerController,
-          passwordProvider: _askPdfPassword,
-          firstAttemptByEmptyPassword: true,
-          params: PdfViewerParams(
-            pagePaintCallbacks: [
-              _searcher.pageTextMatchPaintCallback,
-              _paintSpokenWord,
-            ],
-            pageDropShadow: const BoxShadow(
-              color: Color(0x26000000),
-              blurRadius: 8,
-              offset: Offset(0, 2),
-            ),
-          ),
-        ),
+                filePath,
+                controller: _viewerController,
+                passwordProvider: _askPdfPassword,
+                firstAttemptByEmptyPassword: true,
+                params: PdfViewerParams(
+                  pagePaintCallbacks: [
+                    _searcher.pageTextMatchPaintCallback,
+                    _paintSpokenWord,
+                  ],
+                  pageDropShadow: const BoxShadow(
+                    color: Color(0x26000000),
+                    blurRadius: 8,
+                    offset: Offset(0, 2),
+                  ),
+                ),
+              ),
       ),
     );
   }
@@ -645,9 +676,9 @@ class PdfSearchBar extends StatelessWidget implements PreferredSizeWidget {
 
 // Asks for a page number and scrolls to it.
 Future<void> showGoToPageDialog(
-    BuildContext context,
-    PdfViewerController controller,
-    ) async {
+  BuildContext context,
+  PdfViewerController controller,
+) async {
   if (!controller.isReady) return;
 
   final pageCount = controller.pageCount;
