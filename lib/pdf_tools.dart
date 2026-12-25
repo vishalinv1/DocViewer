@@ -591,6 +591,30 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
                     _searcher.pageTextMatchPaintCallback,
                     _paintSpokenWord,
                   ],
+
+                  // Double-tap to zoom in and out.
+                  viewerOverlayBuilder: (context, size, handleLinkTap) => [
+                    PdfOverlayInteractionRegion(
+                      onDoubleTap: (details) {
+                        if (_viewerController.currentZoom >
+                            _viewerController.minScale * 1.05) {
+                          // Already zoomed in: return to normal zoom.
+                          _viewerController.zoomDownOnLocalPosition(
+                            localPosition: details.localPosition,
+                          );
+                        } else {
+                          // Normal zoom: zoom into the tapped area.
+                          _viewerController.zoomUpOnLocalPosition(
+                            localPosition: details.localPosition,
+                          );
+                        }
+
+                        return true;
+                      },
+                      child: SizedBox(width: size.width, height: size.height),
+                    ),
+                  ],
+
                   pageDropShadow: const BoxShadow(
                     color: Color(0x26000000),
                     blurRadius: 8,
