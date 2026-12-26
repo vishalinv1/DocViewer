@@ -16,6 +16,24 @@ String columnName(int index) {
   return name;
 }
 
+// Shortens long decimals for display. null keeps the original value.
+String roundValue(String value, int? places) {
+  if (places == null) return value;
+
+  final match = RegExp(r'^-?\d+(\.\d+)?([eE]-?\d+)?$').firstMatch(value);
+  if (match == null) return value;
+
+  final decimals = (match.group(1)?.length ?? 1) - 1;
+  if (match.group(2) == null && decimals <= places) return value;
+
+  var text = double.parse(value).toStringAsFixed(places);
+  if (text.contains('.')) {
+    // Drop extra zeros: 37.5000 becomes 37.5.
+    text = text.replaceFirst(RegExp(r'\.?0+$'), '');
+  }
+  return text == '-0' ? '0' : text;
+}
+
 // A rectangle of cells. Rows and columns count from 0.
 class CellRange {
   const CellRange(this.top, this.left, this.bottom, this.right);
@@ -34,12 +52,14 @@ class SheetGrid extends StatefulWidget {
     this.merges = const [],
     this.widths = const [],
     this.query = '',
+    this.decimals,
   });
 
   final List<List<String>> rows;
   final List<CellRange> merges;
   final List<double> widths; // 0 means "work it out".
   final String query;
+  final int? decimals;
 
   @override
   State<SheetGrid> createState() => _SheetGridState();
@@ -408,7 +428,7 @@ class _GridPainter extends CustomPainter {
         _box(
           canvas,
           area(cell),
-          value,
+          roundValue(value, grid.widget.decimals),
           found
               ? const Color(0x66FFC400)
               : selected

@@ -67,7 +67,14 @@ List<List<String>> parseCsv(String text) {
 
 // Shows a CSV file as a spreadsheet grid.
 class CsvView extends StatefulWidget {
-  const CsvView({super.key, required this.filePath, this.query = ''});
+  const CsvView({
+    super.key,
+    required this.filePath,
+    this.query = '',
+    this.decimals,
+  });
+
+  final int? decimals;
 
   final String filePath;
   final String query;
@@ -101,7 +108,11 @@ class _CsvViewState extends State<CsvView> {
           return const Center(child: Text('This file is empty.'));
         }
 
-        return SheetGrid(rows: rows, query: widget.query);
+        return SheetGrid(
+          rows: rows,
+          query: widget.query,
+          decimals: widget.decimals,
+        );
       },
     );
   }

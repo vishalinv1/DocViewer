@@ -10,7 +10,11 @@ class OfficeView extends StatefulWidget {
     required this.filePath,
     this.query = '',
     this.onContent,
+    this.decimals,
   });
+
+  // Decimal places shown in Excel sheets. null shows the original.
+  final int? decimals;
 
   // Gives the loaded text to Read aloud.
   final ValueChanged<Map<String, dynamic>>? onContent;
@@ -165,6 +169,7 @@ class _OfficeViewState extends State<OfficeView> {
                     (w as num).toDouble(),
                 ],
                 query: widget.query,
+                decimals: widget.decimals,
               ),
             ),
           ],

@@ -1,5 +1,6 @@
 import 'recent_files.dart';
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -9,7 +10,9 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
+
 import 'csv_view.dart';
 import 'office_view.dart';
 import 'read_aloud.dart';
@@ -40,8 +43,9 @@ class PdfReaderPage extends StatefulWidget {
 }
 
 class _PdfReaderPageState extends State<PdfReaderPage> {
-  static const MethodChannel _channel =
-  MethodChannel('com.docviewer.docviewer/document');
+  static const MethodChannel _channel = MethodChannel(
+    'com.docviewer.docviewer/document',
+  );
 
   late String fileName = widget.fileName;
   late String? documentUri = widget.documentUri;
@@ -56,6 +60,238 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
   int _passwordAttempts = 0;
   bool _reading = false;
   Map<String, dynamic>? _officeContent;
+
+  bool get isSheet => isCsv || _extension.startsWith('.xls');
+  int? _decimals; // null shows numbers as they are.
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDecimals();
+  }
+
+  Future<void> _loadDecimals() async {
+    final preferences = await SharedPreferences.getInstance();
+    final saved = preferences.getInt('excel_decimals');
+    if (mounted && saved != null && saved >= 0) {
+      setState(() => _decimals = saved);
+      if (isSheet) _showNotice(_roundedText(saved));
+    }
+  }
+
+  // Small reminder at the top that fades away by itself.
+  String _notice = '';
+  bool _noticeVisible = false;
+  Timer? _noticeTimer;
+
+  String _roundedText(int places) =>
+      'Advanced filter on · rounded to $places '
+      '${places == 1 ? 'decimal' : 'decimals'}';
+
+  void _showNotice(String message) {
+    _noticeTimer?.cancel();
+    setState(() {
+      _notice = message;
+      _noticeVisible = true;
+    });
+    _noticeTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _noticeVisible = false);
+    });
+  }
+
+  Widget _noticePill() {
+    final colors = Theme.of(context).colorScheme;
+
+    // Taps go through to the sheet underneath.
+    return IgnorePointer(
+      child: AnimatedOpacity(
+        opacity: _noticeVisible ? 1 : 0,
+        duration: const Duration(milliseconds: 300),
+        child: Center(
+          child: Material(
+            color: colors.inverseSurface,
+            elevation: 4,
+            shape: const StadiumBorder(),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.tune_rounded,
+                    size: 16,
+                    color: colors.onInverseSurface,
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      _notice,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: colors.onInverseSurface,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // A small card under the three dots, in the top-right corner.
+  Future<T?> _showCornerCard<T>(
+    String title,
+    IconData icon,
+    Widget Function(BuildContext) content,
+  ) {
+    return showDialog<T>(
+      context: context,
+      barrierColor: Colors.black26,
+      builder: (dialogContext) {
+        final colors = Theme.of(dialogContext).colorScheme;
+
+        return Align(
+          alignment: Alignment.topRight,
+          child: Padding(
+            padding: const EdgeInsets.only(top: kToolbarHeight, right: 10),
+            child: Material(
+              color: colors.surfaceContainerHigh,
+              elevation: 8,
+              borderRadius: BorderRadius.circular(20),
+              child: SizedBox(
+                width: 248,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(icon, size: 20, color: colors.primary),
+                          const SizedBox(width: 8),
+                          Text(
+                            title,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      content(dialogContext),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  // Advanced > Round off decimals.
+  Future<void> _showAdvanced() async {
+    final open = await _showCornerCard<bool>('Advanced', Icons.tune_rounded, (
+      dialogContext,
+    ) {
+      final colors = Theme.of(dialogContext).colorScheme;
+
+      return Material(
+        color: colors.primaryContainer,
+        borderRadius: BorderRadius.circular(14),
+        child: ListTile(
+          dense: true,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          title: const Text(
+            'Round off decimals',
+            style: TextStyle(fontWeight: FontWeight.w700),
+          ),
+          subtitle: Text(
+            _decimals == null ? 'Original' : '$_decimals decimal places',
+          ),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: () => Navigator.pop(dialogContext, true),
+        ),
+      );
+    });
+    if (open != true || !mounted) return;
+
+    // -1 means original.
+    final choice = await _showCornerCard<int>(
+      'Round off decimals',
+      Icons.pin_rounded,
+      (dialogContext) {
+        final colors = Theme.of(dialogContext).colorScheme;
+
+        Widget option(int places, String label, double width) {
+          final selected = (_decimals ?? -1) == places;
+
+          return SizedBox(
+            width: width,
+            height: 40,
+            child: Material(
+              color: selected ? colors.primary : colors.surface,
+              borderRadius: BorderRadius.circular(12),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => Navigator.pop(dialogContext, places),
+                child: Center(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: selected ? colors.onPrimary : colors.onSurface,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            option(-1, 'Original', 220),
+            const SizedBox(height: 10),
+            Text(
+              'Decimal places',
+              style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var places = 0; places <= 6; places++)
+                  option(places, '$places', 49),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+    if (choice == null || !mounted) return;
+
+    setState(() => _decimals = choice < 0 ? null : choice);
+    _showNotice(
+      choice < 0
+          ? 'Advanced filter off · showing original values'
+          : _roundedText(choice),
+    );
+
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setInt('excel_decimals', choice);
+  }
 
   // Where each non-space character being read sits in the PDF.
   final List<(int page, PdfRect rect)> _letterBoxes = [];
@@ -141,11 +377,10 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
       return text ?? '';
     }
 
-    String table(Iterable<dynamic> rows) =>
-        rows
-            .where((row) => (row as List).any((cell) => cell != ''))
-            .map((row) => (row as List).join(', '))
-            .join('.\n\n');
+    String table(Iterable<dynamic> rows) => rows
+        .where((row) => (row as List).any((cell) => cell != ''))
+        .map((row) => (row as List).join(', '))
+        .join('.\n\n');
 
     if (isCsv) {
       final bytes = await File(filePath).readAsBytes();
@@ -189,6 +424,7 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
   void dispose() {
     _searcher.removeListener(_onSearchChanged);
     _searcher.dispose();
+    _noticeTimer?.cancel();
     super.dispose();
   }
 
@@ -271,7 +507,7 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
         title: const Text('File is read-only'),
         content: Text(
           'The app that opened this file does not allow renaming it. '
-              'Save a copy as "$newName" instead? The original stays unchanged.',
+          'Save a copy as "$newName" instead? The original stays unchanged.',
         ),
         actions: [
           TextButton(
@@ -379,20 +615,22 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
 
       await SharePlus.instance.share(
         ShareParams(
-          files: [XFile.fromData(bytes, mimeType: const {
-            '.pdf': 'application/pdf',
-            '.csv': 'text/csv',
-            '.doc': 'application/msword',
-            '.docx':
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            '.ppt': 'application/vnd.ms-powerpoint',
-            '.pptx':
-            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-            '.xls': 'application/vnd.ms-excel',
-            '.xlsx':
-            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            '.xlsm': 'application/vnd.ms-excel.sheet.macroEnabled.12',
-          }[_extension])],
+          files: [
+            XFile.fromData(
+              bytes,
+              mimeType: const {
+                '.pdf': 'application/pdf',
+                '.csv': 'text/csv',
+                '.doc': 'application/msword',
+                '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                '.ppt': 'application/vnd.ms-powerpoint',
+                '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+                '.xls': 'application/vnd.ms-excel',
+                '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                '.xlsm': 'application/vnd.ms-excel.sheet.macroEnabled.12',
+              }[_extension],
+            ),
+          ],
           fileNameOverrides: [name],
         ),
       );
@@ -417,9 +655,8 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
   }
 
   void _showError(BuildContext context, String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -430,37 +667,39 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
           fileName,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w700,
-          ),
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         ),
         bottom: !_showSearch
             ? null
             : !isPdf
             ? PreferredSize(
-          preferredSize: const Size.fromHeight(56),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: TextField(
-              autofocus: true,
-              decoration: InputDecoration(
-                hintText: 'Search',
-                suffixIcon: IconButton(
-                  onPressed: _closeSearch,
-                  icon: const Icon(Icons.close_rounded),
+                preferredSize: const Size.fromHeight(56),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: TextField(
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      hintText: 'Search',
+                      suffixIcon: IconButton(
+                        onPressed: _closeSearch,
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    ),
+                    onChanged: (value) => setState(() => _csvQuery = value),
+                  ),
                 ),
-              ),
-              onChanged: (value) =>
-                  setState(() => _csvQuery = value),
-            ),
-          ),
-        )
+              )
             : PdfSearchBar(searcher: _searcher, onClose: _closeSearch),
         actions: [
           PopupMenuButton<String>(
             tooltip: 'More options',
-            icon: const Icon(Icons.more_vert_rounded),
+            icon: Badge(
+              // Blue dot while rounding is on.
+              isLabelVisible: isSheet && _decimals != null,
+              backgroundColor: Colors.blue,
+              smallSize: 10,
+              child: const Icon(Icons.more_vert_rounded),
+            ),
             onSelected: (value) {
               if (value == 'read') setState(() => _reading = true);
               if (value == 'search') setState(() => _showSearch = true);
@@ -471,9 +710,21 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
               if (value == 'delete') _deletePdf(context);
               if (value == 'share') _sharePdf(context);
               if (value == 'print') _printPdf(context);
+              if (value == 'advanced') _showAdvanced();
             },
             itemBuilder: (menuContext) {
               return [
+                if (isSheet)
+                  const PopupMenuItem<String>(
+                    value: 'advanced',
+                    child: Row(
+                      children: [
+                        Icon(Icons.tune_rounded),
+                        SizedBox(width: 12),
+                        Text('Advanced'),
+                      ],
+                    ),
+                  ),
                 const PopupMenuItem<String>(
                   value: 'read',
                   child: Row(
@@ -558,63 +809,79 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
       ),
       bottomNavigationBar: _reading
           ? SafeArea(
-        top: false,
-        child: ReadAloudBar(
-          loadText: _textToRead,
-          onClose: _stopReading,
-          onWord: _highlightWord,
-          showText: !isPdf,
-        ),
-      )
+              top: false,
+              child: ReadAloudBar(
+                loadText: _textToRead,
+                onClose: _stopReading,
+                onWord: _highlightWord,
+                showText: !isPdf,
+              ),
+            )
           : null,
       body: SafeArea(
         top: false,
-        child: isCsv
-            ? CsvView(filePath: filePath, query: _csvQuery)
-            : !isPdf
-            ? OfficeView(
-          filePath: filePath,
-          query: _csvQuery,
-          onContent: (content) => _officeContent = content,
-        )
-            : PdfViewer.file(
-          filePath,
-          controller: _viewerController,
-          passwordProvider: _askPdfPassword,
-          firstAttemptByEmptyPassword: true,
-          params: PdfViewerParams(
-            pagePaintCallbacks: [
-              _searcher.pageTextMatchPaintCallback,
-              _paintSpokenWord,
-            ],
-            // Double-tap to zoom in and out.
-            viewerOverlayBuilder: (context, size, handleLinkTap) => [
-              PdfOverlayInteractionRegion(
-                onDoubleTap: (details) {
-                  if (_viewerController.currentZoom >
-                      _viewerController.minScale * 1.05) {
-                    // Already zoomed in: return to normal zoom.
-                    _viewerController.zoomDownOnLocalPosition(
-                      localPosition: details.localPosition,
-                    );
-                  } else {
-                    // Normal zoom: zoom into the tapped area.
-                    _viewerController.zoomUpOnLocalPosition(
-                      localPosition: details.localPosition,
-                    );
-                  }
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            _viewer(),
+            Positioned(top: 8, left: 16, right: 16, child: _noticePill()),
+          ],
+        ),
+      ),
+    );
+  }
 
-                  return true;
-                },
-                child: SizedBox(width: size.width, height: size.height),
-              ),
-            ],
-            pageDropShadow: const BoxShadow(
-              color: Color(0x26000000),
-              blurRadius: 8,
-              offset: Offset(0, 2),
-            ),
+  // Picks the right viewer for the file type.
+  Widget _viewer() {
+    if (isCsv) {
+      return CsvView(filePath: filePath, query: _csvQuery, decimals: _decimals);
+    }
+
+    if (!isPdf) {
+      return OfficeView(
+        filePath: filePath,
+        query: _csvQuery,
+        onContent: (content) => _officeContent = content,
+        decimals: _decimals,
+      );
+    }
+
+    return PdfViewer.file(
+      filePath,
+      controller: _viewerController,
+      passwordProvider: _askPdfPassword,
+      firstAttemptByEmptyPassword: true,
+      params: PdfViewerParams(
+        pagePaintCallbacks: [
+          _searcher.pageTextMatchPaintCallback,
+          _paintSpokenWord,
+        ],
+        // Double-tap to zoom in and out.
+        viewerOverlayBuilder: (context, size, handleLinkTap) => [
+          PdfOverlayInteractionRegion(
+            onDoubleTap: (details) {
+              if (_viewerController.currentZoom >
+                  _viewerController.minScale * 1.05) {
+                // Already zoomed in: return to normal zoom.
+                _viewerController.zoomDownOnLocalPosition(
+                  localPosition: details.localPosition,
+                );
+              } else {
+                // Normal zoom: zoom into the tapped area.
+                _viewerController.zoomUpOnLocalPosition(
+                  localPosition: details.localPosition,
+                );
+              }
+
+              return true;
+            },
+            child: SizedBox(width: size.width, height: size.height),
           ),
+        ],
+        pageDropShadow: const BoxShadow(
+          color: Color(0x26000000),
+          blurRadius: 8,
+          offset: Offset(0, 2),
         ),
       ),
     );
@@ -694,9 +961,9 @@ class PdfSearchBar extends StatelessWidget implements PreferredSizeWidget {
 
 // Asks for a page number and scrolls to it.
 Future<void> showGoToPageDialog(
-    BuildContext context,
-    PdfViewerController controller,
-    ) async {
+  BuildContext context,
+  PdfViewerController controller,
+) async {
   if (!controller.isReady) return;
 
   final pageCount = controller.pageCount;
