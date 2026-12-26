@@ -54,14 +54,21 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
 
   bool get isCsv => filePath.toLowerCase().endsWith('.csv');
   bool get isPdf => filePath.toLowerCase().endsWith('.pdf');
+
   String get _extension =>
       filePath.substring(filePath.lastIndexOf('.')).toLowerCase();
-  String _csvQuery = '';
-  int _passwordAttempts = 0;
+
+  bool get isExcel =>
+      _extension == '.xls' || _extension == '.xlsx' || _extension == '.xlsm';
+
+  bool get isSheet => isCsv || isExcel;
+
+  // State used by the reader and supported document viewers.
   bool _reading = false;
   Map<String, dynamic>? _officeContent;
+  int _passwordAttempts = 0;
+  String _csvQuery = '';
 
-  bool get isSheet => isCsv || _extension.startsWith('.xls');
   int? _decimals; // null shows numbers as they are.
 
   @override
@@ -73,9 +80,14 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
   Future<void> _loadDecimals() async {
     final preferences = await SharedPreferences.getInstance();
     final saved = preferences.getInt('excel_decimals');
+
     if (mounted && saved != null && saved >= 0) {
       setState(() => _decimals = saved);
-      if (isSheet) _showNotice(_roundedText(saved));
+
+      // Show notification only when an Excel file is opened.
+      if (isExcel) {
+        _showNotice(_roundedText(saved));
+      }
     }
   }
 
@@ -283,11 +295,6 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
     if (choice == null || !mounted) return;
 
     setState(() => _decimals = choice < 0 ? null : choice);
-    _showNotice(
-      choice < 0
-          ? 'Advanced filter off · showing original values'
-          : _roundedText(choice),
-    );
 
     final preferences = await SharedPreferences.getInstance();
     await preferences.setInt('excel_decimals', choice);
