@@ -1,7 +1,9 @@
 name: docviewer
-description: A simple and modern PDF viewer for Android.
+description: "Read PDF, Word, Excel, PowerPoint and CSV files on Android, with search, read aloud and file management."
 publish_to: "none"
-version: 0.4.2+5
+version: 0.4.3+7
+  # 0.4.3 = version displayed in your app.
+  # 7 = Android build number. for play store
 
 environment:
   sdk: ">=3.14.0 <4.0.0"
@@ -10,12 +12,14 @@ dependencies:
   flutter:
     sdk: flutter
   cupertino_icons: ^2.0.0
+  path_provider: ^2.1.7
   pdfrx: ^3.7.1
   shared_preferences: ^2.5.3
   share_plus: ^13.3.1
   printing: ^6.0.0
   package_info_plus: ^10.2.2
   flutter_tts: ^4.2.5
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:
@@ -25,11 +29,14 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/icon.png
 
 flutter_launcher_icons:
   android: true
   ios: false
   image_path: "assets/icon.png"
-  min_sdk_android: 21
-  adaptive_icon_background: "#FFFFFF"
+  min_sdk_android: 26
+  adaptive_icon_background: "#5B35DC"
   adaptive_icon_foreground: "assets/icon.png"
+  adaptive_icon_foreground_inset: 0
