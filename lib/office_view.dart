@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'csv_view.dart';
+import 'sheet_grid.dart';
 
 // Read-only preview of Word and Excel files.
 class OfficeView extends StatefulWidget {
@@ -10,7 +10,11 @@ class OfficeView extends StatefulWidget {
     required this.filePath,
     this.query = '',
     this.onContent,
+    this.decimals,
   });
+
+  // Decimal places shown in Excel sheets. null shows the original.
+  final int? decimals;
 
   // Gives the loaded text to Read aloud.
   final ValueChanged<Map<String, dynamic>>? onContent;
@@ -148,10 +152,24 @@ class _OfficeViewState extends State<OfficeView> {
               ),
             ),
             Expanded(
-              child: CsvView(
+              child: SheetGrid(
                 key: ValueKey(_sheet),
                 rows: rows,
+                merges: [
+                  for (final m in (sheets[_sheet]['merges'] as List))
+                    CellRange(
+                      m[0] as int,
+                      m[1] as int,
+                      m[2] as int,
+                      m[3] as int,
+                    ),
+                ],
+                widths: [
+                  for (final w in (sheets[_sheet]['widths'] as List))
+                    (w as num).toDouble(),
+                ],
                 query: widget.query,
+                decimals: widget.decimals,
               ),
             ),
           ],

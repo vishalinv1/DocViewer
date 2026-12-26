@@ -298,11 +298,35 @@ object OfficeReader {
             var type = ""
             var style = 0
             var inValue = false
+            val merges = mutableListOf<List<Int>>()
+            val widths = mutableListOf<Double>()
 
             parse(
                 zip, path,
                 onStart = {
                     when (it.name) {
+                        "col" -> {
+                            val first = it.attr("min")?.toInt() ?: 1
+                            val last = (it.attr("max")?.toInt() ?: first).coerceAtMost(500)
+                            val width = (it.attr("width")?.toDouble() ?: 0.0) * 7.5
+                            for (i in first..last) {
+                                while (widths.size < i) widths.add(0.0)
+                                widths[i - 1] = width
+                            }
+                        }
+                        // Excel leaves out empty rows, so add them back.
+                        "row" -> {
+                            val number = it.attr("r")?.toInt() ?: (rows.size + 1)
+                            while (rows.size < minOf(number - 1, MAX_ROWS)) rows.add(emptyList())
+                        }
+                        "mergeCell" -> {
+                            val ends = (it.attr("ref") ?: "").split(":")
+                            if (ends.size == 2) {
+                                val (top, left) = position(ends[0])
+                                val (bottom, right) = position(ends[1])
+                                merges.add(listOf(top, left, bottom, right))
+                            }
+                        }
                         "c" -> {
                             val letters = it.attr("r")?.takeWhile { c -> c.isLetter() }
                             column = letters?.fold(0) { n, c -> n * 26 + (c - 'A' + 1) }
@@ -332,14 +356,22 @@ object OfficeReader {
                             row.add(cell)
                         }
                         "row" -> {
-                            if (row.isNotEmpty() && rows.size < MAX_ROWS) rows.add(row)
+                            if (rows.size < MAX_ROWS) rows.add(row)
                             row = mutableListOf()
                         }
                     }
                 }
             )
-            mapOf("name" to name, "rows" to rows)
+            while (rows.isNotEmpty() && rows.last().isEmpty()) rows.removeAt(rows.lastIndex)
+            mapOf("name" to name, "rows" to rows, "merges" to merges, "widths" to widths)
         }
+    }
+
+    // "C8" -> row 7, column 2 (both counted from 0).
+    private fun position(cell: String): Pair<Int, Int> {
+        val letters = cell.takeWhile { it.isLetter() }
+        val column = letters.fold(0) { n, c -> n * 26 + (c - 'A' + 1) } - 1
+        return (cell.drop(letters.length).toInt() - 1) to column
     }
 
     private fun xls(path: String): List<Map<String, Any>> =
@@ -349,9 +381,14 @@ object OfficeReader {
 
                 (0 until book.numberOfSheets).map { index ->
                     val sheet = book.getSheetAt(index)
-                    val rows = sheet.take(MAX_ROWS).map { row ->
-                        (0 until row.lastCellNum.toInt().coerceAtLeast(0)).map { i ->
-                            val cell = row.getCell(i)
+                    val count = minOf(sheet.lastRowNum + 1, MAX_ROWS)
+                    var columns = 0
+                    val rows = (0 until count).map { r ->
+                        val row = sheet.getRow(r)
+                        val last = row?.lastCellNum?.toInt()?.coerceAtLeast(0) ?: 0
+                        columns = maxOf(columns, last)
+                        (0 until last).map { i ->
+                            val cell = row?.getCell(i)
                             when {
                                 cell == null -> ""
                                 cell.cellType != CellType.FORMULA ->
@@ -365,7 +402,17 @@ object OfficeReader {
                             }
                         }
                     }
-                    mapOf("name" to sheet.sheetName, "rows" to rows)
+                    val merges = sheet.mergedRegions.map {
+                        listOf(it.firstRow, it.firstColumn, it.lastRow, it.lastColumn)
+                    }
+                    // Excel measures width in 1/256ths of a character.
+                    val widths = (0 until columns).map { sheet.getColumnWidth(it) / 256.0 * 7.5 }
+                    mapOf(
+                        "name" to sheet.sheetName,
+                        "rows" to rows,
+                        "merges" to merges,
+                        "widths" to widths
+                    )
                 }
             }
         }
