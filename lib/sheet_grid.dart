@@ -85,7 +85,7 @@ class _SheetGridState extends State<SheetGrid> with TickerProviderStateMixin {
     var rows = widget.rows.length;
     var columns = widget.rows.fold(0, (n, row) => max(n, row.length));
     for (final m in widget.merges) {
-      rows = max(rows, min(m.bottom + 1, 5000));
+      rows = max(rows, min(m.bottom + 1, 65536));
       columns = max(columns, min(m.right + 1, 500));
     }
     _rowCount = max(rows, 1);

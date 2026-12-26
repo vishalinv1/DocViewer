@@ -22,7 +22,7 @@ import java.util.zip.ZipFile
 // Extracts text from Word files and tables from Excel files.
 object OfficeReader {
 
-    private const val MAX_ROWS = 5000
+    private const val MAX_ROWS = 65536
 
     fun read(path: String, password: String?): Map<String, Any> {
         val file = File(path)
