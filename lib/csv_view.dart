@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'sheet_grid.dart';
 
 // Parses CSV text, including quoted fields. Detects , ; or tab.
 List<List<String>> parseCsv(String text) {
@@ -30,7 +30,7 @@ List<List<String>> parseCsv(String text) {
 
   void endRow() {
     endField();
-    if (row.any((cell) => cell.isNotEmpty)) rows.add(row);
+    rows.add(row);
     row = <String>[];
   }
 
@@ -58,20 +58,23 @@ List<List<String>> parseCsv(String text) {
   }
   endRow();
 
+  while (rows.isNotEmpty && rows.last.every((cell) => cell.isEmpty)) {
+    rows.removeLast();
+  }
+
   return rows;
 }
 
-// Shows a CSV file as a table. The first row is the header.
+// Shows a CSV file as a spreadsheet grid.
 class CsvView extends StatefulWidget {
   const CsvView({
     super.key,
-    this.filePath = '',
-    this.rows,
+    required this.filePath,
     this.query = '',
+    this.decimals,
   });
 
-  // Rows already read from an Excel sheet.
-  final List<List<String>>? rows;
+  final int? decimals;
 
   final String filePath;
   final String query;
@@ -84,15 +87,12 @@ class _CsvViewState extends State<CsvView> {
   late final Future<List<List<String>>> _rows = _load();
 
   Future<List<List<String>>> _load() async {
-    if (widget.rows != null) return widget.rows!;
     final bytes = await File(widget.filePath).readAsBytes();
     return compute(parseCsv, utf8.decode(bytes, allowMalformed: true));
   }
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
     return FutureBuilder<List<List<String>>>(
       future: _rows,
       builder: (context, snapshot) {
@@ -108,74 +108,10 @@ class _CsvViewState extends State<CsvView> {
           return const Center(child: Text('This file is empty.'));
         }
 
-        final columns = rows.map((row) => row.length).reduce(max);
-
-        // Column widths are estimated from the first 100 rows.
-        final widths = List<double>.generate(columns, (column) {
-          var longest = 0;
-          for (final row in rows.take(100)) {
-            if (column < row.length) longest = max(longest, row[column].length);
-          }
-          return (longest * 8.0 + 24).clamp(80.0, 240.0);
-        });
-
-        final query = widget.query.toLowerCase();
-        final data = rows
-            .skip(1)
-            .where((row) =>
-        query.isEmpty ||
-            row.any((cell) => cell.toLowerCase().contains(query)))
-            .toList();
-
-        Widget buildRow(List<String> row, {bool header = false, Color? color}) {
-          return Container(
-            color: color,
-            child: Row(
-              children: [
-                for (var i = 0; i < columns; i++)
-                  Container(
-                    width: widths[i],
-                    padding: const EdgeInsets.all(12),
-                    child: Text(
-                      i < row.length ? row[i] : '',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: header ? FontWeight.w700 : null,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          );
-        }
-
-        return SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: SizedBox(
-            width: widths.reduce((a, b) => a + b),
-            child: Column(
-              children: [
-                buildRow(
-                  rows.first,
-                  header: true,
-                  color: colors.primaryContainer,
-                ),
-                Expanded(
-                  child: ListView.builder(
-                    itemCount: data.length,
-                    itemBuilder: (context, index) => buildRow(
-                      data[index],
-                      color: index.isOdd
-                          ? colors.surfaceContainerHighest
-                          : null,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+        return SheetGrid(
+          rows: rows,
+          query: widget.query,
+          decimals: widget.decimals,
         );
       },
     );
