@@ -574,7 +574,7 @@ class _HomePageState extends State<HomePage> {
                   ),
                   const SizedBox(height: 8),
                   const Text(
-                    'Open files from your phone, downloads or cloud storage.',
+                    'Open and edit files from your phone, downloads or cloud storage.',
                     style: TextStyle(
                       color: Color(0xE6FFFFFF),
                       height: 1.4,
