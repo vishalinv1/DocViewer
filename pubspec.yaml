@@ -1,9 +1,9 @@
 name: docviewer
 description: "Read PDF, Word, Excel, PowerPoint and CSV files on Android, with search, read aloud and file management."
 publish_to: "none"
-version: 0.4.5+9
-  # 0.4.5 = version displayed in your app.
-  # 9 = Android build number. for play store
+version: 0.4.6+10
+  # 0.4.6 = version displayed in your app.
+  # 10 = Android build number. for play store
 
 environment:
   sdk: ">=3.14.0 <4.0.0"
@@ -20,6 +20,7 @@ dependencies:
   package_info_plus: ^10.2.2
   flutter_tts: ^4.2.5
   url_launcher: ^6.3.3
+  paperlet: ^0.4.0
 
 dev_dependencies:
   flutter_test:
